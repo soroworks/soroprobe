@@ -250,7 +250,7 @@ func (p *Prober) simulateStep(ctx context.Context, source string, fn xdr.HostFun
 	if err != nil {
 		return DeployStep{}, err
 	}
-	built, err := p.buildSimulateResult(SimulateRequest{}, resp)
+	built, err := p.buildSimulateResult(ctx, SimulateRequest{}, resp)
 	if err != nil {
 		return DeployStep{}, err
 	}

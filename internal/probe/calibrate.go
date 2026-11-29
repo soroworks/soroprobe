@@ -139,7 +139,7 @@ func (p *Prober) Calibrate(ctx context.Context, hash string) (*CalibrateResult, 
 	if err != nil {
 		return nil, err
 	}
-	estimate, err := p.buildSimulateResult(SimulateRequest{ContractID: out.ContractID, Function: out.Function}, sim)
+	estimate, err := p.buildSimulateResult(ctx, SimulateRequest{ContractID: out.ContractID, Function: out.Function}, sim)
 	if err != nil {
 		return nil, err
 	}
