@@ -46,7 +46,7 @@ func TestRPCClientRetryTransientFailures(t *testing.T) {
 			BaseDelay: 5 * time.Millisecond,
 		})
 		require.NoError(t, err)
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 
 		resp, err := client.GetHealth(context.Background())
 		require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestRPCClientRetryTransientFailures(t *testing.T) {
 			BaseDelay: 5 * time.Millisecond,
 		})
 		require.NoError(t, err)
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 
 		resp, err := client.GetHealth(context.Background())
 		require.NoError(t, err)
@@ -114,7 +114,7 @@ func TestRPCClientRetryTransientFailures(t *testing.T) {
 			BaseDelay: 5 * time.Millisecond,
 		})
 		require.NoError(t, err)
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 
 		_, err = client.GetHealth(context.Background())
 		require.Error(t, err)
@@ -136,7 +136,7 @@ func TestRPCClientRetryTransientFailures(t *testing.T) {
 			BaseDelay: 5 * time.Millisecond,
 		})
 		require.NoError(t, err)
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 
 		_, err = client.GetHealth(context.Background())
 		require.Error(t, err)
@@ -156,7 +156,7 @@ func TestRPCClientRetryTransientFailures(t *testing.T) {
 			BaseDelay: 500 * time.Millisecond,
 		})
 		require.NoError(t, err)
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
