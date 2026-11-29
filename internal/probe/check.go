@@ -513,7 +513,6 @@ func formatVal(v any) string {
 	return string(b)
 }
 
-
 // adminPostureStep reports the contract admin's security posture and key architecture.
 type adminPostureStep struct{ p *Prober }
 
