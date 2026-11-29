@@ -30,7 +30,7 @@ func addAccountWithSignersToFake(t *testing.T, fake *stellartest.Fake, address s
 		Account: &xdr.AccountEntry{
 			AccountId:  accountID,
 			Balance:    100_000_000,
-			Thresholds: [4]byte{byte(masterWeight), 1, 2, 2},
+			Thresholds: [4]byte{masterWeight, 1, 2, 2},
 			Signers:    signers,
 		},
 	}
