@@ -16,7 +16,7 @@ import (
 	"github.com/soroworks/soroprobe/internal/stellar/stellartest"
 )
 
-func addAccountWithSignersToFake(t *testing.T, fake *stellartest.Fake, address string, masterWeight uint32, signers []xdr.Signer) {
+func addAccountWithSignersToFake(t *testing.T, fake *stellartest.Fake, address string, masterWeight uint8, signers []xdr.Signer) {
 	t.Helper()
 	accountID, err := stellar.ParseAccountID(address)
 	require.NoError(t, err)
