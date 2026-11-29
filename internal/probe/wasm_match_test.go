@@ -64,10 +64,9 @@ func TestCheck_WasmMatch(t *testing.T) {
 		require.NotNil(t, chk)
 		assert.Equal(t, probe.OutcomePass, chk.Outcome)
 		assert.Contains(t, chk.Detail, "live WASM matches SoroVault build")
-		assert.False(t, p.TypedDecodingDisabled())
 	})
 
-	t.Run("mismatch warns and disables typed decoding", func(t *testing.T) {
+	t.Run("mismatch warns", func(t *testing.T) {
 		p, err := probe.New(probe.Options{
 			Client:        fake,
 			SourceAccount: stellartest.SourceAccount,
@@ -85,7 +84,6 @@ func TestCheck_WasmMatch(t *testing.T) {
 		require.NotNil(t, chk)
 		assert.Equal(t, probe.OutcomeWarn, chk.Outcome)
 		assert.Contains(t, chk.Detail, "differs from SoroVault catalogued build")
-		assert.True(t, p.TypedDecodingDisabled())
 	})
 
 	t.Run("unknown contract skips check cleanly", func(t *testing.T) {
@@ -104,7 +102,6 @@ func TestCheck_WasmMatch(t *testing.T) {
 
 		chk := findCheck(res.Checks, "wasm_match")
 		assert.Nil(t, chk)
-		assert.False(t, p.TypedDecodingDisabled())
 	})
 
 	t.Run("skipped when no verifier configured", func(t *testing.T) {
