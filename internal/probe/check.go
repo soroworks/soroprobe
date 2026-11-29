@@ -157,6 +157,7 @@ func (p *Prober) checkSteps(wasmCheck *Check) []CheckStep {
 		&expectStep{p: p},
 		&standardStep{p: p},
 		&adminStep{p: p},
+		&adminPostureStep{p: p},
 		&upgradeabilityStep{p: p},
 		&rentPayerStep{p: p},
 		&envVersionStep{p: p},
