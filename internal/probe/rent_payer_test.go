@@ -65,7 +65,7 @@ func TestCheck_RentPayer_HealthyTTL(t *testing.T) {
 	chk := findCheck(res.Checks, "rent_payer")
 	require.NotNil(t, chk)
 	assert.Equal(t, probe.OutcomePass, chk.Outcome)
-	assert.Contains(t, chk.Detail, "all entries have healthy TTL")
+	assert.Contains(t, chk.Detail, "no entry needs extending now")
 	assert.Contains(t, chk.Detail, "spendable")
 }
 
@@ -96,8 +96,8 @@ func TestCheck_RentPayer_ExpiringWithSufficientBalance(t *testing.T) {
 	chk := findCheck(res.Checks, "rent_payer")
 	require.NotNil(t, chk)
 	assert.Equal(t, probe.OutcomePass, chk.Outcome)
-	assert.Contains(t, chk.Detail, "rent payer has")
-	assert.Contains(t, chk.Detail, "estimated rent is")
+	assert.Contains(t, chk.Detail, "extending by")
+	assert.Contains(t, chk.Detail, "costs about")
 }
 
 func TestCheck_RentPayer_ExpiringWithInsufficientBalance(t *testing.T) {
@@ -128,7 +128,7 @@ func TestCheck_RentPayer_ExpiringWithInsufficientBalance(t *testing.T) {
 	chk := findCheck(res.Checks, "rent_payer")
 	require.NotNil(t, chk)
 	assert.Equal(t, probe.OutcomeFail, chk.Outcome)
-	assert.Contains(t, chk.Detail, "insufficient rent funds")
+	assert.Contains(t, chk.Detail, "cannot afford the extension")
 }
 
 func TestCheck_RentPayer_NonExistentAccount(t *testing.T) {
@@ -153,7 +153,7 @@ func TestCheck_RentPayer_NonExistentAccount(t *testing.T) {
 	chk := findCheck(res.Checks, "rent_payer")
 	require.NotNil(t, chk)
 	assert.Equal(t, probe.OutcomeFail, chk.Outcome)
-	assert.Contains(t, chk.Detail, "does not exist on-chain")
+	assert.Contains(t, chk.Detail, "does not exist on this network")
 }
 
 func TestCheck_RentPayer_InvalidAddress(t *testing.T) {
@@ -177,5 +177,5 @@ func TestCheck_RentPayer_InvalidAddress(t *testing.T) {
 	chk := findCheck(res.Checks, "rent_payer")
 	require.NotNil(t, chk)
 	assert.Equal(t, probe.OutcomeFail, chk.Outcome)
-	assert.Contains(t, chk.Detail, "invalid rent payer address")
+	assert.Contains(t, chk.Detail, "invalid account address")
 }
