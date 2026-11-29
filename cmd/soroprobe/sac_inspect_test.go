@@ -10,8 +10,6 @@ import (
 )
 
 func TestInspectCmd_SACDetails(t *testing.T) {
-	t.Parallel()
-
 	fake := stellartest.NewFake(t)
 
 	out, err := runWithFake(t, fake, "inspect", stellartest.SACContract)
