@@ -133,6 +133,7 @@ func renderSimulate(w io.Writer, r *probe.SimulateResult) error {
 		bw.printf("%s\n", s.green("SUCCESS  the call would succeed"))
 	} else {
 		bw.printf("%s\n", s.red("FAILED   the call would fail"))
+		renderErrorExplanation(bw, s, r.ErrorExplanation)
 		bw.printf("%s\n", indent(r.Error, "  "))
 	}
 
@@ -159,6 +160,40 @@ func renderSimulate(w io.Writer, r *probe.SimulateResult) error {
 	bw.printf("  min resource fee   %s\n", stroops(r.Cost.MinResourceFee))
 	bw.printf("  estimated total fee %s\n", stroops(r.Cost.EstimatedTotalFee))
 
+	if r.Usage != nil {
+		bw.printf("\n%s\n", s.bold("share of network limits"))
+		for _, u := range r.Usage.Resources {
+			line := fmt.Sprintf("  %-18s %5.1f%%  (%d of %d)", u.Name, u.Percent, u.Used, u.Limit)
+			if u.OverHeadroom {
+				line = s.red(line)
+			}
+			bw.printf("%s\n", line)
+		}
+		if r.Usage.Warning != "" {
+			bw.printf("  %s %s\n", s.red("WARN"), r.Usage.Warning)
+		}
+	}
+
+	if r.Fees != nil {
+		bw.printf("\n%s\n", s.bold("recommended fees"))
+		for _, o := range r.Fees.Options {
+			bw.printf("  %-7s inclusion %s (p%d)  total %s = %s XLM\n",
+				o.Level, stroops(o.InclusionFee), o.Percentile, stroops(o.TotalFee), o.TotalXLM)
+		}
+		bw.printf("  %s\n", s.dim(fmt.Sprintf("from %s: %d transactions over %d ledgers up to ledger %d",
+			r.Fees.Source, r.Fees.TransactionCount, r.Fees.LedgerCount, r.Fees.LatestLedger)))
+		if r.Fees.Note != "" {
+			bw.printf("  %s\n", s.dim("note: "+r.Fees.Note))
+		}
+	}
+
+	if len(r.CallTree) > 0 {
+		bw.printf("\n%s\n", s.bold("call tree"))
+		for _, frame := range r.CallTree {
+			renderCallFrame(bw, s, frame, "  ")
+		}
+	}
+
 	if len(r.Auth) > 0 {
 		bw.printf("\n%s\n", s.bold("authorizations"))
 		for _, a := range r.Auth {
@@ -166,9 +201,9 @@ func renderSimulate(w io.Writer, r *probe.SimulateResult) error {
 				bw.printf("  %s %s\n", s.dim("raw xdr:"), a.RawXDR)
 				continue
 			}
-			src := ""
+			src := s.dim(" (needs its own signature)")
 			if a.IsSourceAccount {
-				src = s.dim(" (source account)")
+				src = s.dim(" (source account) signs with the transaction")
 			}
 			bw.printf("  %s%s\n", s.cyan(a.Address), src)
 			if a.RootInvocation != nil {
@@ -216,7 +251,14 @@ func renderSimulate(w io.Writer, r *probe.SimulateResult) error {
 	// formatted event log in the error text above, so repeating them would only
 	// add noise. They remain available, decoded and structured, under --json.
 
-	bw.printf("\n%s\n", s.dim(fmt.Sprintf("simulated against ledger %d", r.LatestLedger)))
+	for _, n := range r.Notes {
+		bw.printf("%s\n", s.dim("note: "+n))
+	}
+	if r.Source != "" {
+		bw.printf("\n%s\n", s.dim(fmt.Sprintf("simulated as %s against ledger %d", r.Source, r.LatestLedger)))
+	} else {
+		bw.printf("\n%s\n", s.dim(fmt.Sprintf("simulated against ledger %d", r.LatestLedger)))
+	}
 	return bw.err
 }
 
@@ -711,6 +753,41 @@ func renderAuthorizedInvocation(bw *bufWriter, s styler, inv *probe.AuthorizedIn
 	}
 }
 
+func renderCallFrame(bw *bufWriter, s styler, frame *probe.TraceFrame, indent string) {
+	var args []string
+	for _, arg := range frame.Args {
+		b, err := json.Marshal(arg)
+		if err != nil {
+			args = append(args, fmt.Sprint(arg))
+		} else {
+			args = append(args, string(b))
+		}
+	}
+	target := frame.Function
+	if frame.Contract != "" {
+		target = frame.Contract + "::" + frame.Function
+	}
+	line := fmt.Sprintf("%s%s(%s)", indent, target, strings.Join(args, ", "))
+	if frame.Returned {
+		ret := "(void)"
+		if frame.Return != nil {
+			if b, err := json.Marshal(frame.Return); err == nil {
+				ret = string(b)
+			} else {
+				ret = fmt.Sprint(frame.Return)
+			}
+		}
+		line += " -> " + ret
+	}
+	bw.printf("%s\n", line)
+	if frame.Error != "" {
+		bw.printf("%s  %s %s\n", indent, s.red("error:"), frame.Error)
+	}
+	for _, child := range frame.Calls {
+		renderCallFrame(bw, s, child, indent+"  ")
+	}
+}
+
 // firstNotPassing describes the first step with the given outcome, or
 // returns "" when there is none.
 func firstNotPassing(r *probe.CheckResult, outcome probe.CheckOutcome) string {
@@ -733,4 +810,55 @@ func (b *bufWriter) printf(format string, args ...any) {
 		return
 	}
 	_, b.err = fmt.Fprintf(b.w, format, args...)
+}
+
+// renderErrorExplanation prints what a failing call's error means, ahead of
+// the raw message it was read from.
+func renderErrorExplanation(bw *bufWriter, s styler, e *probe.ErrorExplanation) {
+	if e == nil {
+		return
+	}
+	switch {
+	case e.Kind == probe.ErrorKindContract && e.Name != "":
+		bw.printf("  %s %s = %s::%s\n", s.bold("contract error"), e.Raw, e.Enum, e.Name)
+		if e.Doc != "" {
+			bw.printf("%s\n", indent(e.Doc, "    "))
+		}
+	case e.Kind == probe.ErrorKindContract && e.Code != nil:
+		bw.printf("  %s %s = code %d\n", s.bold("contract error"), e.Raw, *e.Code)
+	case e.Kind == probe.ErrorKindHost:
+		bw.printf("  %s %s\n", s.bold("host error"), e.Raw)
+		if e.Description != "" {
+			bw.printf("    %s\n", e.Description)
+		}
+	default:
+		bw.printf("  %s %s\n", s.bold("error"), e.Raw)
+	}
+	if e.Note != "" {
+		bw.printf("    %s\n", s.dim("note: "+e.Note))
+	}
+	bw.printf("\n")
+}
+
+func renderNetwork(w io.Writer, r *probe.NetworkResult, configuredPassphrase string) error {
+	s := styler{on: colorEnabled(w)}
+	bw := &bufWriter{w: w}
+
+	bw.printf("%-18s %s\n", s.bold("rpc url"), redactURL(r.RPCURL))
+
+	statusStr := s.red(r.Status)
+	if r.Status == "healthy" {
+		statusStr = s.green(r.Status)
+	}
+	bw.printf("%-18s %s\n", s.bold("health"), statusStr)
+	bw.printf("%-18s %d\n", s.bold("latest ledger"), r.LatestLedger)
+	bw.printf("%-18s %d\n", s.bold("protocol"), r.ProtocolVersion)
+
+	if r.PassphraseMatch {
+		bw.printf("%-18s %s\n", s.bold("passphrase"), r.NetworkPassphrase)
+	} else {
+		bw.printf("%-18s %s %s\n", s.bold("passphrase"), s.red(r.NetworkPassphrase), s.red(fmt.Sprintf("(mismatch with configured %q)", configuredPassphrase)))
+	}
+
+	return bw.err
 }

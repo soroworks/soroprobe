@@ -862,6 +862,85 @@ only verify sources and images you trust. Values starting with `-` are rejected
 for `--source`, `--rev` and `--image`, and metadata read from the contract is
 held to the same rule.
 
+### `soroprobe limits`
+
+Prints the Soroban resource limits the network enforces right now, read from the ledger's config setting entries rather than documentation:
+
+- per transaction: CPU instructions, memory, disk read entries and bytes, write entries and bytes, footprint entries, events size and transaction size
+- per ledger: the same totals
+- per entry: the contract code size and the contract data key and entry sizes
+
+Each limit comes with its unit. A setting the network does not return, or one whose type this version cannot decode, is listed instead of causing an error. `--json` emits the same values.
+
+### Limits, headroom and fees in `simulate`
+
+A successful simulation also reports:
+
+- **Share of network limits.** CPU instructions, disk read bytes, write bytes and footprint entries, each as a percentage of the per-transaction limit. A resource above `--headroom` (default 80%) prints a WARN: the call passes today but grows into a failure as data grows. `check --fn` reports the same as a `headroom` check. The limits are read from the ledger and cached for a minute.
+- **Recommended fees.** The resource fee plus the low (p10), median (p50) and high (p90) Soroban inclusion fees from `getFeeStats`, each as a total in stroops and XLM. The sample's ledger range and transaction count are shown, and no option is below the network's minimum fee.
+
+### Simulating as a real account: `simulate --source G...`
+
+`--source` simulates the call as an existing account. Its sequence number is read from the ledger, so calls whose behavior depends on the invoker see the real one: balances, allowances, `require_auth` on the source.
+
+- A missing account is a clear error.
+- The authorizations section marks which entries the source signs with the transaction and which need another signer.
+- Only a public key is accepted; a secret key is refused without being echoed.
+
+### Failure explanations
+
+When a call fails, `simulate` explains the error before the raw message.
+
+- A contract error such as `Error(Contract, #3)` is looked up in the error enums of the interface stored on chain and shown with its case name and doc comment, for example `TokenError::InsufficientBalance`.
+- A code the enum does not declare, or a contract whose interface cannot be read, keeps its number with a note saying why.
+- A host error such as `Error(Storage, MissingValue)` is described by its error type and code.
+
+`--json` carries the same fields under `error_explanation`.
+
+### `soroprobe calibrate <tx-hash>`
+
+Fetches a submitted transaction, simulates its invocation again and compares each resource: CPU instructions, disk read bytes, write bytes and the resource fee. Each row shows the estimate, the actual figure and the difference, both absolute and as a percentage.
+
+Actual figures come from the transaction's `core_metrics` diagnostic events and the fee it was charged. Without diagnostic events, the limits it declared stand in, and each row says which source it used.
+
+When a ledger entry the transaction touched has changed since it ran, the report says the comparison is approximate. A transaction outside the RPC's retention window gives a clear error.
+
+```
+soroprobe calibrate 3a1f…
+```
+
+### `soroprobe decode [type] <base64>` and `soroprobe encode scval <value>`
+
+`decode` turns a base64 XDR blob into readable JSON:
+
+- hashes and bytes as hex
+- accounts and contracts as strkeys
+- enums by name
+- ScVals in the notation `simulate` prints
+
+Types are `envelope`, `result`, `meta`, `ledger-key`, `ledger-entry`, `ledger-entry-data`, `scval`, `soroban-data` and `auth-entry`. Leave the type out to detect it; a blob that fits several types is reported as ambiguous instead of guessed. `-` reads from standard input.
+
+`encode scval` turns the argument syntax `simulate` takes into base64 ScVal XDR:
+
+```
+soroprobe encode scval 'vec:["sym:Balance","addr:GABC…"]'
+soroprobe decode scval AAAAAwAAACo=
+```
+
+Both run locally and never touch the network.
+
+### `soroprobe estimate-deploy <contract.wasm> [constructor-arg...]`
+
+Prices a deployment without making it. It simulates uploading the WASM and instantiating it, and reports resources and fees for each step and their total.
+
+- Constructor arguments are typed from the WASM's own interface.
+- A WASM already on chain is detected by its hash and its upload shown as costing nothing.
+- The size is checked against the network's contract size limit.
+- The new contract's address depends on the deployer (`--source`) and a random salt, so the reported address is an example.
+- For a new WASM the network may not be able to price the instantiation until the upload has happened; the report says so.
+
+Nothing is submitted.
+
 ### `soroprobe tx <hash>`
 
 Fetches a submitted transaction with `getTransaction` and explains it:
