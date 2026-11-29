@@ -303,26 +303,6 @@ func (f *Fake) GetTransaction(_ context.Context, req protocol.GetTransactionRequ
 	}, nil
 }
 
-// GetTransaction implements stellar.Client.
-func (f *Fake) GetTransaction(_ context.Context, req protocol.GetTransactionRequest) (protocol.GetTransactionResponse, error) {
-	if f.TransactionErr != nil {
-		return protocol.GetTransactionResponse{}, f.TransactionErr
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if resp, ok := f.Transactions[req.Hash]; ok {
-		return resp, nil
-	}
-	return protocol.GetTransactionResponse{
-		LatestLedger: f.LatestLedger,
-		OldestLedger: f.LatestLedger - 17280,
-		TransactionDetails: protocol.TransactionDetails{
-			Status:          protocol.TransactionStatusNotFound,
-			TransactionHash: req.Hash,
-		},
-	}, nil
-}
-
 // GetHealth implements stellar.Client.
 func (f *Fake) GetHealth(context.Context) (protocol.GetHealthResponse, error) {
 	f.mu.Lock()
