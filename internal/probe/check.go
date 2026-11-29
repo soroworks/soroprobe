@@ -513,7 +513,6 @@ func formatVal(v any) string {
 	return string(b)
 }
 
-<<<<<<< HEAD
 
 // adminPostureStep reports the contract admin's security posture and key architecture.
 type adminPostureStep struct{ p *Prober }
@@ -546,7 +545,9 @@ func (s *adminPostureStep) Run(ctx context.Context, req CheckRequest, inspect *I
 		Name:    "admin_posture",
 		Outcome: OutcomePass,
 		Detail:  posture.Summary,
-=======
+	}}, nil
+}
+
 // headroomStep warns when the simulated call uses more of a network limit
 // than the headroom threshold allows: it passes today, but grows into a
 // failure as the contract's data does. It says nothing without a simulation
@@ -574,6 +575,5 @@ func (s *headroomStep) Run(_ context.Context, _ CheckRequest, _ *InspectResult, 
 		Outcome: OutcomePass,
 		Detail: fmt.Sprintf("every resource within %.0f%% of its limit; highest is %s at %.1f%%",
 			u.HeadroomPercent, highest.Name, highest.Percent),
->>>>>>> origin/main
 	}}, nil
 }
