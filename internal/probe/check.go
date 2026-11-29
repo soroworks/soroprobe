@@ -151,7 +151,7 @@ func (p *Prober) checkSteps(wasmCheck *Check) []CheckStep {
 	return steps
 }
 
-// wasmMatchStep reports whether the live contract's WASM hash matches SoroVault's catalogued build.
+// wasmMatchStep reports whether the live contract's WASM hash matches SoroVault's cataloged build.
 type wasmMatchStep struct {
 	check *Check
 }
@@ -227,7 +227,7 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 					lastWasmCheck = &Check{
 						Name:    "wasm_match",
 						Outcome: OutcomeWarn,
-						Detail:  fmt.Sprintf("live WASM hash (%s) differs from SoroVault catalogued build (%s); disabled typed decoding", inspect.WasmHash, registeredHash),
+						Detail:  fmt.Sprintf("live WASM hash (%s) differs from SoroVault cataloged build (%s); disabled typed decoding", inspect.WasmHash, registeredHash),
 					}
 				} else {
 					lastWasmCheck = &Check{

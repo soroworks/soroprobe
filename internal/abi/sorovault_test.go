@@ -18,14 +18,14 @@ func TestSoroVault_RegisteredWasmHash(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/contracts/CAAAA":
 			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{"contract_id":"CAAAA","wasm_hash":"abc123hash","interface":{"functions":[{"name":"hello"}]}}`))
+			_, _ = w.Write([]byte(`{"contract_id":"CAAAA","wasm_hash":"abc123hash","interface":{"functions":[{"name":"hello"}]}}`))
 		case "/api/contracts/CBBBB":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte(`{"error":"not found"}`))
+			_, _ = w.Write([]byte(`{"error":"not found"}`))
 		case "/api/contracts/CCCC":
 			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{"contract_id":"CCCC","interface":{"functions":[]}}`))
+			_, _ = w.Write([]byte(`{"contract_id":"CCCC","interface":{"functions":[]}}`))
 		default:
 			w.WriteHeader(http.StatusInternalServerError)
 		}

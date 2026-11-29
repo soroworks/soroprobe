@@ -117,14 +117,14 @@ func errorMessage(body []byte, status string) string {
 	return status
 }
 
-// ContractMetadata carries SoroVault's catalogued record for a contract.
+// ContractMetadata carries SoroVault's cataloged record for a contract.
 type ContractMetadata struct {
 	ContractID string     `json:"contract_id"`
 	WasmHash   string     `json:"wasm_hash"`
 	Interface  *Interface `json:"interface"`
 }
 
-// Metadata fetches the full contract record from SoroVault, including the catalogued
+// Metadata fetches the full contract record from SoroVault, including the cataloged
 // WASM hash and the interface.
 func (s *SoroVault) Metadata(ctx context.Context, network, contractID string) (*ContractMetadata, error) {
 	endpoint := s.baseURL + "/api/contracts/" + url.PathEscape(contractID)
@@ -173,7 +173,7 @@ func (s *SoroVault) Metadata(ctx context.Context, network, contractID string) (*
 	}, nil
 }
 
-// RegisteredWasmHash returns the catalogued WASM hash for contractID on network.
+// RegisteredWasmHash returns the cataloged WASM hash for contractID on network.
 func (s *SoroVault) RegisteredWasmHash(ctx context.Context, network, contractID string) (string, error) {
 	meta, err := s.Metadata(ctx, network, contractID)
 	if err != nil {

@@ -127,7 +127,7 @@ type Source interface {
 // WasmVerifier is an optional interface implemented by interface sources (such
 // as SoroVault) that catalog which WASM hash was built for a contract.
 type WasmVerifier interface {
-	// RegisteredWasmHash returns the catalogued WASM hash for contractID on network.
+	// RegisteredWasmHash returns the cataloged WASM hash for contractID on network.
 	// Returns ErrUnknownContract if the contract is not found in the registry.
 	RegisteredWasmHash(ctx context.Context, network, contractID string) (string, error)
 }

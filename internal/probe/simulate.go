@@ -46,7 +46,7 @@ type SimulateRequest struct {
 	Decimals *int `json:"decimals,omitempty"`
 	// DisableTypedDecoding, when true, skips ABI-guided argument annotation
 	// and returns arguments as given. Set by Check when a WASM hash mismatch
-	// is detected, since the catalogued interface may not match the live code.
+	// is detected, since the cataloged interface may not match the live code.
 	DisableTypedDecoding bool `json:"-"`
 }
 

@@ -83,7 +83,7 @@ func TestCheck_WasmMatch(t *testing.T) {
 		chk := findCheck(res.Checks, "wasm_match")
 		require.NotNil(t, chk)
 		assert.Equal(t, probe.OutcomeWarn, chk.Outcome)
-		assert.Contains(t, chk.Detail, "differs from SoroVault catalogued build")
+		assert.Contains(t, chk.Detail, "differs from SoroVault cataloged build")
 	})
 
 	t.Run("unknown contract skips check cleanly", func(t *testing.T) {
