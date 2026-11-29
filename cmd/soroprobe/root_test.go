@@ -324,6 +324,24 @@ func TestCommandArgumentValidation(t *testing.T) {
 	}
 }
 
+func TestThresholdDurationFlags(t *testing.T) {
+	t.Run("duration converted to ledgers", func(t *testing.T) {
+		cfg := resolveConfig(t, "inspect", "--warn", "7d", "--critical", "36h")
+		assert.EqualValues(t, 120960, cfg.WarnLedgers)
+		assert.EqualValues(t, 25920, cfg.CriticalLedgers)
+	})
+
+	t.Run("giving both duration and ledgers is rejected", func(t *testing.T) {
+		err := runWith(t, "inspect", "CDLZ", "--warn", "7d", "--warn-ledgers", "120960")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "giving both --warn and --warn-ledgers is an error")
+
+		err = runWith(t, "inspect", "CDLZ", "--critical", "1d", "--critical-ledgers", "17280")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "giving both --critical and --critical-ledgers is an error")
+	})
+}
+
 func TestUnknownDurabilityIsRejected(t *testing.T) {
 	err := runWith(t, "inspect", "CDLZ", "--durability", "forever")
 	require.Error(t, err)
@@ -397,7 +415,28 @@ func TestSimulateJSONOutputEndToEnd(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	assert.True(t, result.Success)
 	assert.EqualValues(t, 7, result.ReturnValue)
+	assert.Nil(t, result.ReturnValueFormatted, "return_value_formatted must only be present when --decimals is given")
 	assert.Positive(t, result.Cost.Instructions)
+}
+
+func TestSimulateDecimalsFormatting(t *testing.T) {
+	fake := stellartest.NewFake(t)
+
+	// In text mode: shows raw value and formatted value in parentheses
+	out, err := runWithFake(t, fake, "simulate", stellartest.SACContract, "decimals", "--decimals", "7")
+	require.NoError(t, err)
+	assert.Contains(t, out, "7 (0.0000007)")
+
+	// In json mode: adds return_value_formatted field
+	jsonOut, err := runWithFake(t, fake, "--json", "simulate", stellartest.SACContract, "decimals", "--decimals", "7")
+	require.NoError(t, err)
+
+	var result probe.SimulateResult
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &result))
+	assert.True(t, result.Success)
+	assert.EqualValues(t, 7, result.ReturnValue)
+	require.NotNil(t, result.ReturnValueFormatted)
+	assert.Equal(t, "0.0000007", *result.ReturnValueFormatted)
 }
 
 func TestSimulateReportsARejectedCallWithoutFailing(t *testing.T) {
@@ -673,6 +712,15 @@ func TestCheckFileRunsEndToEndAgainstTheFake(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "read check file")
 	})
+}
+
+func TestABIFileMutualExclusionWithSoroVault(t *testing.T) {
+	fake := stellartest.NewFake(t)
+
+	_, err := runWithFake(t, fake, "simulate", stellartest.SACContract, "decimals",
+		"--abi-file", "some_file.json", "--sorovault-url", "http://localhost:8080")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "giving both --abi-file and --sorovault-url is an error")
 }
 
 func TestCheckStandardIsValidatedBeforeAnyRequest(t *testing.T) {
