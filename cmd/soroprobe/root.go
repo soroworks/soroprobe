@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -73,6 +74,8 @@ well-formed transaction, and that account need not exist or hold a balance.`,
 	flags.String("log-format", "", fmt.Sprintf("text or json (env %s) (default %q)", config.EnvLogFormat, config.DefaultLogFormat))
 	flags.Duration("timeout", 0, fmt.Sprintf("per-request RPC timeout (env %s)", config.EnvTimeout))
 	flags.Int("retries", config.DefaultMaxRetries, fmt.Sprintf("number of retries for transient RPC errors (env %s)", config.EnvRPCRetries))
+	flags.String("warn", "", `remaining-TTL warning threshold as a duration (e.g. "7d", "36h")`)
+	flags.String("critical", "", `remaining-TTL critical threshold as a duration (e.g. "1d", "12h")`)
 	flags.Uint32("warn-ledgers", 0, "flag entries with fewer than this many ledgers of TTL left")
 	flags.Uint32("critical-ledgers", 0, "treat entries with fewer than this many ledgers of TTL left as critical")
 	flags.Uint32("instance-warn-ledgers", 0, "warning threshold for instance entries")
@@ -82,6 +85,7 @@ well-formed transaction, and that account need not exist or hold a balance.`,
 	flags.Uint32("data-warn-ledgers", 0, "warning threshold for data entries")
 	flags.Uint32("data-critical-ledgers", 0, "critical threshold for data entries")
 	flags.String("sorovault-url", "", fmt.Sprintf("SoroVault registry used to type simulate arguments from the contract's interface (env %s)", config.EnvSoroVaultURL))
+	flags.String("abi-file", "", fmt.Sprintf("path to a local ABI JSON file used to type simulate arguments (env %s)", config.EnvABIFile))
 	flags.BoolVar(&opts.abiFromChain, "abi-from-chain", false, "type simulate arguments from the contract interface stored on chain")
 	flags.Int64("base-fee", 0, fmt.Sprintf("base inclusion fee per operation in stroops (env %s) (default %d)", config.EnvBaseFee, config.DefaultBaseFee))
 	flags.BoolVar(&opts.jsonOut, "json", false, "emit JSON instead of human-readable output")
@@ -93,11 +97,14 @@ well-formed transaction, and that account need not exist or hold a balance.`,
 		newCompatCmd(opts),
 		newCompareCmd(opts),
 		newBalanceCmd(opts),
+		newWasmCmd(opts),
+		newTxCmd(opts),
 		newDiffCmd(opts),
 		newSweepCmd(opts),
 		newVerifyCmd(opts),
 		newServeCmd(opts),
 		newVersionCmd(),
+		newBalanceCmd(opts),
 	)
 	return cmd, opts
 }
@@ -148,10 +155,36 @@ func (o *options) applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) err
 	if flags.Changed("retries") {
 		cfg.Retries, _ = flags.GetInt("retries")
 	}
-	if flags.Changed("warn-ledgers") {
+	if flags.Changed("warn") && flags.Changed("warn-ledgers") {
+		return errors.New("giving both --warn and --warn-ledgers is an error")
+	}
+	if flags.Changed("critical") && flags.Changed("critical-ledgers") {
+		return errors.New("giving both --critical and --critical-ledgers is an error")
+	}
+
+	log := cfg.Logger(os.Stderr)
+
+	if flags.Changed("warn") {
+		str, _ := flags.GetString("warn")
+		ledgers, err := config.ParseThresholdDuration(str)
+		if err != nil {
+			return fmt.Errorf("invalid --warn duration: %w", err)
+		}
+		cfg.WarnLedgers = ledgers
+		log.Debug("converted warning threshold duration to ledgers", "duration", str, "ledgers", ledgers)
+	} else if flags.Changed("warn-ledgers") {
 		cfg.WarnLedgers, _ = flags.GetUint32("warn-ledgers")
 	}
-	if flags.Changed("critical-ledgers") {
+
+	if flags.Changed("critical") {
+		str, _ := flags.GetString("critical")
+		ledgers, err := config.ParseThresholdDuration(str)
+		if err != nil {
+			return fmt.Errorf("invalid --critical duration: %w", err)
+		}
+		cfg.CriticalLedgers = ledgers
+		log.Debug("converted critical threshold duration to ledgers", "duration", str, "ledgers", ledgers)
+	} else if flags.Changed("critical-ledgers") {
 		cfg.CriticalLedgers, _ = flags.GetUint32("critical-ledgers")
 	}
 	for _, item := range []struct {
@@ -196,6 +229,9 @@ func (o *options) applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) err
 	}
 	if flags.Changed("sorovault-url") {
 		cfg.SoroVaultURL, _ = flags.GetString("sorovault-url")
+	}
+	if flags.Changed("abi-file") {
+		cfg.ABIFile, _ = flags.GetString("abi-file")
 	}
 	// --api-token is declared on serve, but resolved here so that a token
 	// too short to be safe is rejected by Validate before the server starts.
@@ -249,6 +285,13 @@ func newLiveProber(cfg config.Config, abiFromChain bool) (*probe.Prober, func(),
 			return nil, nil, err
 		}
 		source = vault
+	} else if cfg.ABIFile != "" {
+		fileSrc, err := abi.NewFileSource(cfg.ABIFile)
+		if err != nil {
+			_ = client.Close()
+			return nil, nil, err
+		}
+		source = fileSrc
 	}
 
 	p, err := probe.New(probe.Options{
