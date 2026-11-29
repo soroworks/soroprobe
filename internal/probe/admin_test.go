@@ -161,7 +161,7 @@ func TestAdminEdgeCases(t *testing.T) {
 			setup: func(t *testing.T, fake *stellartest.Fake, _ xdr.AccountId) {
 				fake.Simulations["admin"] = simResult(t, fake.Simulations["decimals"], strVal("not-an-address"))
 			},
-			wantOutcome: probe.OutcomeFail,
+			wantOutcome: probe.OutcomeWarn,
 			wantDetail:  "could not resolve the admin",
 		},
 	}

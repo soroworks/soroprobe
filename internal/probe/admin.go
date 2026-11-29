@@ -111,14 +111,20 @@ type adminStep struct{ p *Prober }
 func (s *adminStep) Name() string { return "admin" }
 
 func (s *adminStep) Run(ctx context.Context, req CheckRequest, inspect *InspectResult, _ *SimulateResult) ([]Check, error) {
-	if req.AdminKey == "" {
+	if req.AdminFn == "" && req.AdminKey == "" {
 		return nil, nil
 	}
 	addr, source, err := s.p.resolveAdmin(ctx, req.ContractID, req.AdminFn, req.AdminKey, inspect)
 	if err != nil {
 		var un *unresolvedError
 		if errors.As(err, &un) {
-			return []Check{{Name: "admin", Outcome: OutcomeFail, Detail: fmt.Sprintf("could not resolve the admin: %v", err)}}, nil
+			// function-based admin: a non-address result is unexpected but advisory;
+			// key-based admin: a missing entry is authoritative and fails the check.
+			outcome := OutcomeFail
+			if req.AdminFn != "" {
+				outcome = OutcomeWarn
+			}
+			return []Check{{Name: "admin", Outcome: outcome, Detail: fmt.Sprintf("could not resolve the admin: %v", err)}}, nil
 		}
 		return nil, err
 	}
