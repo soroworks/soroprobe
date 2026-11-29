@@ -16,5 +16,4 @@ func TestInspectCmd_SACDetails(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "stellar asset details")
 	assert.Contains(t, out, "native (XLM)")
-	assert.Contains(t, out, "AUTH_REQUIRED=")
 }

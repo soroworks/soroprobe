@@ -412,8 +412,12 @@ func renderInspect(w io.Writer, r *probe.InspectResult) error {
 // renderAsset prints the classic asset a Stellar Asset Contract wraps, and
 // the issuer flags that decide whether a holder can be frozen or clawed back.
 func renderAsset(bw *bufWriter, s styler, a *probe.AssetDetails) {
-	bw.printf("\n%s\n", s.bold("asset"))
-	bw.printf("  %-8s %s\n", "type", a.Type)
+	bw.printf("\n%s\n", s.bold("stellar asset details"))
+	displayType := a.Type
+	if a.Type == probe.AssetNative {
+		displayType = "native (XLM)"
+	}
+	bw.printf("  %-8s %s\n", "type", displayType)
 	if a.Code != "" {
 		bw.printf("  %-8s %s\n", "code", a.Code)
 	}
