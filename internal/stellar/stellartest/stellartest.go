@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -45,6 +46,10 @@ const (
 	// ExtendFootprintTTL is the subject name of a transaction that extends
 	// the TTL of a ledger entry rather than invoking a contract function.
 	ExtendFootprintTTL = "extend_footprint_ttl"
+	// UploadContractWasm and CreateContract are the subject names of the
+	// two deployment transactions: uploading a Wasm and instantiating it.
+	UploadContractWasm = "upload_contract_wasm"
+	CreateContract     = "create_contract"
 	// PersistentDataKey is the SAC balance entry recorded in
 	// ledger_entries_data_durability.json, stored with persistent durability.
 	PersistentDataKey = `vec:["sym:Balance","addr:CBXZBQ6NW3TGPGLTR4JCG2VPVWFLCCHKDW75NJIXYXV7CJLNUO64VTFC"]`
@@ -89,6 +94,14 @@ func LoadLatestLedger(t testing.TB) protocol.GetLatestLedgerResponse {
 	return resp
 }
 
+// LoadEvents decodes the getEvents fixture.
+func LoadEvents(t testing.TB) protocol.GetEventsResponse {
+	t.Helper()
+	var resp protocol.GetEventsResponse
+	Load(t, "events.json", &resp)
+	return resp
+}
+
 // Fake is a stellar.Client backed by fixtures.
 //
 // The zero value is usable but returns nothing; prefer NewFake.
@@ -110,6 +123,11 @@ type Fake struct {
 	LedgerCloseInterval   time.Duration
 	LatestLedgerCloseTime int64
 
+	// FeeStats is what getFeeStats reports; NewFake loads fee_stats.json.
+	// FeeStatsErr injects a getFeeStats failure.
+	FeeStats    protocol.GetFeeStatsResponse
+	FeeStatsErr error
+
 	// Transactions maps a transaction hash to the getTransaction response
 	// to return. A hash absent from the map is reported as NOT_FOUND, as RPC
 	// reports a transaction outside its retention window.
@@ -120,6 +138,7 @@ type Fake struct {
 	// HealthErr and NetworkErr inject getHealth and getNetwork failures.
 	HealthErr  error
 	NetworkErr error
+	EventsErr  error
 	// HealthStatus and NetworkPassphrase override what getHealth and
 	// getNetwork report. Empty keeps the default answer, so a Fake that
 	// leaves them alone behaves exactly as it always has.
@@ -129,10 +148,14 @@ type Fake struct {
 	// Zero reports 27, the version the recorded latest ledger carries.
 	NetworkProtocol int
 
+	// EventsData overrides the events returned by GetEvents.
+	EventsData protocol.GetEventsResponse
+
 	// SimulateRequests and EntryRequests record what the code under test asked
 	// for, so tests can assert on the requests themselves.
 	SimulateRequests []protocol.SimulateTransactionRequest
 	EntryRequests    [][]string
+	EventsRequests   []protocol.GetEventsRequest
 	// HealthRequests and NetworkRequests count readiness probes, so a test
 	// can assert that a cache kept them from multiplying.
 	HealthRequests  int
@@ -179,6 +202,8 @@ func NewFake(t testing.TB) *Fake {
 	f.Simulations["no_such_fn"] = LoadSimulate(t, "simulate_failure.json")
 	f.Simulations["transfer"] = LoadSimulate(t, "simulate_auth.json")
 	f.Simulations[ExtendFootprintTTL] = LoadSimulate(t, "simulate_extend.json")
+	Load(t, "fee_stats.json", &f.FeeStats)
+	f.EventsData = LoadEvents(t)
 	return f
 }
 
@@ -299,6 +324,14 @@ func (f *Fake) GetTransaction(_ context.Context, req protocol.GetTransactionRequ
 	}, nil
 }
 
+// GetFeeStats implements stellar.Client.
+func (f *Fake) GetFeeStats(context.Context) (protocol.GetFeeStatsResponse, error) {
+	if f.FeeStatsErr != nil {
+		return protocol.GetFeeStatsResponse{}, f.FeeStatsErr
+	}
+	return f.FeeStats, nil
+}
+
 // GetHealth implements stellar.Client.
 func (f *Fake) GetHealth(context.Context) (protocol.GetHealthResponse, error) {
 	f.mu.Lock()
@@ -312,6 +345,60 @@ func (f *Fake) GetHealth(context.Context) (protocol.GetHealthResponse, error) {
 		status = "healthy"
 	}
 	return protocol.GetHealthResponse{Status: status, LatestLedger: f.LatestLedger}, nil
+}
+
+// GetEvents implements stellar.Client.
+func (f *Fake) GetEvents(_ context.Context, req protocol.GetEventsRequest) (protocol.GetEventsResponse, error) {
+	f.mu.Lock()
+	f.EventsRequests = append(f.EventsRequests, req)
+	f.mu.Unlock()
+	if f.EventsErr != nil {
+		return protocol.GetEventsResponse{}, f.EventsErr
+	}
+
+	resp := f.EventsData
+	// Filter by contract ID if specified
+	var filtered []protocol.EventInfo
+	for _, ev := range resp.Events {
+		matched := true
+		for _, filter := range req.Filters {
+			if len(filter.ContractIDs) > 0 {
+				found := false
+				for _, cid := range filter.ContractIDs {
+					if ev.ContractID == cid {
+						found = true
+						break
+					}
+				}
+				if !found {
+					matched = false
+					break
+				}
+			}
+			if len(filter.Topics) > 0 && len(ev.TopicXDR) > 0 {
+				// Basic topic check against first topic segment
+				for _, tf := range filter.Topics {
+					if len(tf) > 0 && len(tf[0].ScVal) > 0 {
+						wantScValB64 := base64.StdEncoding.EncodeToString(tf[0].ScVal)
+						if ev.TopicXDR[0] != wantScValB64 {
+							matched = false
+							break
+						}
+					}
+				}
+			}
+		}
+		if matched {
+			filtered = append(filtered, ev)
+		}
+	}
+
+	if req.Pagination != nil && req.Pagination.Limit > 0 && uint(len(filtered)) > req.Pagination.Limit {
+		filtered = filtered[:req.Pagination.Limit]
+	}
+
+	resp.Events = filtered
+	return resp, nil
 }
 
 // SetTTL overrides the liveUntilLedgerSeq of every stored entry belonging to a
@@ -342,8 +429,8 @@ func InstanceKeyOf(t testing.TB, contractID string) string {
 }
 
 // SubjectOf decodes a base64 transaction envelope and returns the name of
-// what it does: the contract function it invokes, or ExtendFootprintTTL for
-// an extension.
+// what it does: the contract function it invokes, ExtendFootprintTTL for
+// an extension, or UploadContractWasm or CreateContract for a deployment.
 func SubjectOf(envelope string) (string, error) {
 	var env xdr.TransactionEnvelope
 	if err := xdr.SafeUnmarshalBase64(envelope, &env); err != nil {
@@ -362,6 +449,12 @@ func SubjectOf(envelope string) (string, error) {
 	invoke, ok := ops[0].Body.GetInvokeHostFunctionOp()
 	if !ok {
 		return "", fmt.Errorf("operation is neither invokeHostFunction nor extendFootprintTtl")
+	}
+	switch invoke.HostFunction.Type {
+	case xdr.HostFunctionTypeHostFunctionTypeUploadContractWasm:
+		return UploadContractWasm, nil
+	case xdr.HostFunctionTypeHostFunctionTypeCreateContract, xdr.HostFunctionTypeHostFunctionTypeCreateContractV2:
+		return CreateContract, nil
 	}
 	args, ok := invoke.HostFunction.GetInvokeContract()
 	if !ok {

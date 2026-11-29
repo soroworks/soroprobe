@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/stellar/go-stellar-sdk/xdr"
 
+	"github.com/soroworks/soroprobe/internal/abi"
 	"github.com/soroworks/soroprobe/internal/health"
 	"github.com/soroworks/soroprobe/internal/scval"
 )
@@ -58,6 +60,10 @@ type CheckRequest struct {
 	// ExtendLedgers is how far to price the extension. Defaults to
 	// DefaultExtendLedgers.
 	ExtendLedgers uint32 `json:"extend_ledgers,omitempty" yaml:"extend_ledgers,omitempty"`
+	// HeadroomPercent is the share of a network limit the simulated call
+	// may use before the headroom check warns. Zero means
+	// DefaultHeadroomPercent.
+	HeadroomPercent float64 `json:"headroom_percent,omitempty" yaml:"headroom_percent,omitempty"`
 }
 
 // CheckOutcome is the result of one individual check.
@@ -126,21 +132,42 @@ var errStop = errors.New("stop checking")
 // reads the inspect and simulation state Check gathered once, so it cannot add
 // an RPC call by itself. It is built per Prober because some steps, such as the
 // return-value assertion, need the prober's argument codec.
-func (p *Prober) checkSteps() []CheckStep {
-	return []CheckStep{
+func (p *Prober) checkSteps(wasmCheck *Check) []CheckStep {
+	steps := []CheckStep{
 		&deployedStep{},
 		&instanceTTLStep{},
 		&codeTTLStep{},
 		&wasmHashStep{},
 		&dataTTLStep{},
+	}
+	if wasmCheck != nil {
+		steps = append(steps, &wasmMatchStep{check: wasmCheck})
+	}
+	steps = append(steps,
 		&simulateStep{},
+		&headroomStep{},
 		&expectStep{p: p},
 		&standardStep{p: p},
 		&adminStep{p: p},
 		&upgradeabilityStep{p: p},
 		&rentPayerStep{p: p},
 		&envVersionStep{p: p},
+	)
+	return steps
+}
+
+// wasmMatchStep reports whether the live contract's WASM hash matches SoroVault's cataloged build.
+type wasmMatchStep struct {
+	check *Check
+}
+
+func (s *wasmMatchStep) Name() string { return "wasm_match" }
+
+func (s *wasmMatchStep) Run(_ context.Context, _ CheckRequest, _ *InspectResult, _ *SimulateResult) ([]Check, error) {
+	if s.check == nil {
+		return nil, nil
 	}
+	return []Check{*s.check}, nil
 }
 
 // expectStep asserts the simulated call's return value when the request names
@@ -164,6 +191,9 @@ func (s *expectStep) Run(_ context.Context, req CheckRequest, _ *InspectResult, 
 // inspect report and the simulation once and hands both to every step, so
 // adding a step cannot accidentally add an RPC call.
 func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, error) {
+	var disableTypedDecoding bool
+	var lastWasmCheck *Check
+
 	if req.AdminFn != "" && req.AdminKey != "" {
 		return nil, errors.New("give an admin function or an admin key, not both")
 	}
@@ -185,6 +215,36 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 		return nil, err
 	}
 
+	if inspect.Deployed && inspect.WasmHash != "" {
+		if verifier, ok := p.abi.(abi.WasmVerifier); ok && verifier != nil {
+			registeredHash, err := verifier.RegisteredWasmHash(ctx, p.network, req.ContractID)
+			if err != nil {
+				if !errors.Is(err, abi.ErrUnknownContract) {
+					lastWasmCheck = &Check{
+						Name:    "wasm_match",
+						Outcome: OutcomeWarn,
+						Detail:  fmt.Sprintf("could not verify WASM hash with SoroVault: %v", err),
+					}
+				}
+			} else if registeredHash != "" {
+				if !strings.EqualFold(registeredHash, inspect.WasmHash) {
+					disableTypedDecoding = true
+					lastWasmCheck = &Check{
+						Name:    "wasm_match",
+						Outcome: OutcomeWarn,
+						Detail:  fmt.Sprintf("live WASM hash (%s) differs from SoroVault cataloged build (%s); disabled typed decoding", inspect.WasmHash, registeredHash),
+					}
+				} else {
+					lastWasmCheck = &Check{
+						Name:    "wasm_match",
+						Outcome: OutcomePass,
+						Detail:  fmt.Sprintf("live WASM matches SoroVault build (%s)", inspect.WasmHash),
+					}
+				}
+			}
+		}
+	}
+
 	// Gather the simulation once, and only when a step can use it: an
 	// undeployed contract fails the first step, and a check without a function
 	// never reports a simulation, so in both cases calling Simulate would spend
@@ -192,9 +252,11 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 	var sim *SimulateResult
 	if inspect.Deployed && req.Function != "" {
 		sim, err = p.Simulate(ctx, SimulateRequest{
-			ContractID: req.ContractID,
-			Function:   req.Function,
-			Args:       req.Args,
+			ContractID:           req.ContractID,
+			Function:             req.Function,
+			Args:                 req.Args,
+			HeadroomPercent:      req.HeadroomPercent,
+			DisableTypedDecoding: disableTypedDecoding,
 		})
 		if err != nil {
 			return nil, err
@@ -210,7 +272,7 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 		CloseTimeNote: inspect.CloseTimeNote,
 	}
 
-	for _, step := range p.checkSteps() {
+	for _, step := range p.checkSteps(lastWasmCheck) {
 		checks, err := step.Run(ctx, req, inspect, sim)
 		result.Checks = append(result.Checks, checks...)
 		if err != nil {
@@ -441,4 +503,34 @@ func formatVal(v any) string {
 		return fmt.Sprintf("%v", v)
 	}
 	return string(b)
+}
+
+// headroomStep warns when the simulated call uses more of a network limit
+// than the headroom threshold allows: it passes today, but grows into a
+// failure as the contract's data does. It says nothing without a simulation
+// or when the network reported no limits.
+type headroomStep struct{}
+
+func (s *headroomStep) Name() string { return "headroom" }
+
+func (s *headroomStep) Run(_ context.Context, _ CheckRequest, _ *InspectResult, simulate *SimulateResult) ([]Check, error) {
+	if simulate == nil || !simulate.Success || simulate.Usage == nil {
+		return nil, nil
+	}
+	u := simulate.Usage
+	if u.Warning != "" {
+		return []Check{{Name: "headroom", Outcome: OutcomeWarn, Detail: u.Warning}}, nil
+	}
+	highest := u.Resources[0]
+	for _, r := range u.Resources[1:] {
+		if r.Percent > highest.Percent {
+			highest = r
+		}
+	}
+	return []Check{{
+		Name:    "headroom",
+		Outcome: OutcomePass,
+		Detail: fmt.Sprintf("every resource within %.0f%% of its limit; highest is %s at %.1f%%",
+			u.HeadroomPercent, highest.Name, highest.Percent),
+	}}, nil
 }
