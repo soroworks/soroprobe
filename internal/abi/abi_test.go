@@ -287,13 +287,6 @@ func TestNewSoroVaultEdgeCases(t *testing.T) {
 	})
 }
 
-func BenchmarkNewSoroVault(b *testing.B) {
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_, _ = abi.NewSoroVault("http://localhost:8080", nil, 0)
-	}
-}
-
 func TestNetworkName(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "testnet", abi.NetworkName("Test SDF Network ; September 2015"))
