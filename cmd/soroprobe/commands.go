@@ -67,12 +67,16 @@ func newSimulateCmd(opts *options) *cobra.Command {
 	var envelope, envelopeFile string
 
 	cmd := &cobra.Command{
-		Use:   "simulate <contract-id> <function> [args...] | simulate --file <calls.json>",
+		Use:   "simulate <contract-id> <function> [args...] | simulate --envelope <base64> | simulate --file <calls.json>",
 		Short: "Simulate a contract invocation and report its result and cost",
 		Long: `Build a contract invocation, simulate it against the network, and report
 whether it would succeed, what it would return, and what it would cost.
 
 Nothing is submitted and no signing takes place.
+
+--envelope and --envelope-file simulate a prebuilt base64 XDR transaction
+envelope as given, decoding the invocation and any sub-invocations with the
+target contract's interface when available.
 
 --file reads named calls from a JSON file ("-" for stdin). Each call contains
 name, contract_id, function and optional args. Calls run sequentially and
