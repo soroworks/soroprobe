@@ -225,7 +225,7 @@ func TestSoroVaultErrors(t *testing.T) {
 
 func TestNewSoroVaultValidatesURL(t *testing.T) {
 	t.Parallel()
-	for _, bad := range []string{"", "localhost:8080", "ftp://vault", "http://"} {
+	for _, bad := range []string{"-", "localhost:8080", "ftp://vault", "http://"} {
 		_, err := abi.NewSoroVault(bad, nil, 0)
 		assert.Error(t, err, bad)
 	}
@@ -312,5 +312,13 @@ func TestNetworkNameEdgeCases(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tc.want, abi.NetworkName(tc.passphrase))
 		})
+	}
+}
+
+func BenchmarkNetworkName(b *testing.B) {
+	b.ReportAllocs()
+	passphrase := "Test SDF Network ; September 2015"
+	for i := 0; i < b.N; i++ {
+		_ = abi.NetworkName(passphrase)
 	}
 }
