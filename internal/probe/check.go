@@ -128,7 +128,7 @@ var errStop = errors.New("stop checking")
 // reads the inspect and simulation state Check gathered once, so it cannot add
 // an RPC call by itself. It is built per Prober because some steps, such as the
 // return-value assertion, need the prober's argument codec.
-func (p *Prober) checkSteps() []CheckStep {
+func (p *Prober) checkSteps(wasmCheck *Check) []CheckStep {
 	steps := []CheckStep{
 		&deployedStep{},
 		&instanceTTLStep{},
@@ -136,8 +136,8 @@ func (p *Prober) checkSteps() []CheckStep {
 		&wasmHashStep{},
 		&dataTTLStep{},
 	}
-	if p.lastWasmCheck != nil {
-		steps = append(steps, &wasmMatchStep{check: p.lastWasmCheck})
+	if wasmCheck != nil {
+		steps = append(steps, &wasmMatchStep{check: wasmCheck})
 	}
 	steps = append(steps,
 		&simulateStep{},
@@ -186,8 +186,8 @@ func (s *expectStep) Run(_ context.Context, req CheckRequest, _ *InspectResult, 
 // inspect report and the simulation once and hands both to every step, so
 // adding a step cannot accidentally add an RPC call.
 func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, error) {
-	p.disableTypedDecoding = false
-	p.lastWasmCheck = nil
+	var disableTypedDecoding bool
+	var lastWasmCheck *Check
 
 	if req.AdminFn != "" && req.AdminKey != "" {
 		return nil, errors.New("give an admin function or an admin key, not both")
@@ -215,7 +215,7 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 			registeredHash, err := verifier.RegisteredWasmHash(ctx, p.network, req.ContractID)
 			if err != nil {
 				if !errors.Is(err, abi.ErrUnknownContract) {
-					p.lastWasmCheck = &Check{
+					lastWasmCheck = &Check{
 						Name:    "wasm_match",
 						Outcome: OutcomeWarn,
 						Detail:  fmt.Sprintf("could not verify WASM hash with SoroVault: %v", err),
@@ -223,14 +223,14 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 				}
 			} else if registeredHash != "" {
 				if !strings.EqualFold(registeredHash, inspect.WasmHash) {
-					p.disableTypedDecoding = true
-					p.lastWasmCheck = &Check{
+					disableTypedDecoding = true
+					lastWasmCheck = &Check{
 						Name:    "wasm_match",
 						Outcome: OutcomeWarn,
 						Detail:  fmt.Sprintf("live WASM hash (%s) differs from SoroVault catalogued build (%s); disabled typed decoding", inspect.WasmHash, registeredHash),
 					}
 				} else {
-					p.lastWasmCheck = &Check{
+					lastWasmCheck = &Check{
 						Name:    "wasm_match",
 						Outcome: OutcomePass,
 						Detail:  fmt.Sprintf("live WASM matches SoroVault build (%s)", inspect.WasmHash),
@@ -247,9 +247,10 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 	var sim *SimulateResult
 	if inspect.Deployed && req.Function != "" {
 		sim, err = p.Simulate(ctx, SimulateRequest{
-			ContractID: req.ContractID,
-			Function:   req.Function,
-			Args:       req.Args,
+			ContractID:           req.ContractID,
+			Function:             req.Function,
+			Args:                 req.Args,
+			DisableTypedDecoding: disableTypedDecoding,
 		})
 		if err != nil {
 			return nil, err
@@ -265,7 +266,7 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 		CloseTimeNote: inspect.CloseTimeNote,
 	}
 
-	for _, step := range p.checkSteps() {
+	for _, step := range p.checkSteps(lastWasmCheck) {
 		checks, err := step.Run(ctx, req, inspect, sim)
 		result.Checks = append(result.Checks, checks...)
 		if err != nil {
