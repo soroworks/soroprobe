@@ -139,3 +139,12 @@ func AccountKey(accountID xdr.AccountId) xdr.LedgerKey {
 		Account: &xdr.LedgerKeyAccount{AccountId: accountID},
 	}
 }
+
+// SettingKey is the ledger key of a network configuration setting,
+// such as the per-transaction resource limits.
+func SettingKey(id xdr.ConfigSettingId) xdr.LedgerKey {
+	return xdr.LedgerKey{
+		Type:          xdr.LedgerEntryTypeConfigSetting,
+		ConfigSetting: &xdr.LedgerKeyConfigSetting{ConfigSettingId: id},
+	}
+}

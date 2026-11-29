@@ -25,7 +25,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "status": { "type": "string", "example": "ready" }
+                    "status": {
+                      "type": "string",
+                      "example": "ready"
+                    }
                   }
                 }
               }
@@ -38,8 +41,13 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "status": { "type": "string", "example": "unready" },
-                    "reason": { "type": "string" }
+                    "status": {
+                      "type": "string",
+                      "example": "unready"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
                   }
                 }
               }
@@ -66,7 +74,9 @@
                       "example": "ok"
                     }
                   },
-                  "required": ["status"]
+                  "required": [
+                    "status"
+                  ]
                 }
               }
             }
@@ -178,7 +188,11 @@
             "description": "Durability for data key lookups",
             "schema": {
               "type": "string",
-              "enum": ["persistent", "temporary", "temp"]
+              "enum": [
+                "persistent",
+                "temporary",
+                "temp"
+              ]
             }
           }
         ],
@@ -293,7 +307,11 @@
             "description": "Durability for data key lookups",
             "schema": {
               "type": "string",
-              "enum": ["persistent", "temporary", "temp"]
+              "enum": [
+                "persistent",
+                "temporary",
+                "temp"
+              ]
             }
           }
         ],
@@ -379,6 +397,94 @@
           }
         }
       }
+    },
+    "/v1/events/{contract}": {
+      "get": {
+        "summary": "Contract events",
+        "description": "Retrieve recent contract events, newest first.",
+        "operationId": "events",
+        "parameters": [
+          {
+            "name": "contract",
+            "in": "path",
+            "required": true,
+            "description": "Contract address in strkey format (C...)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "description": "Filter by first topic value in type:value form",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of events to return",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "start_ledger",
+            "in": "query",
+            "required": false,
+            "description": "First ledger to include in the query window",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Pagination cursor from a previous response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -390,7 +496,9 @@
             "type": "string"
           }
         },
-        "required": ["error"]
+        "required": [
+          "error"
+        ]
       },
       "SimulateRequest": {
         "type": "object",
@@ -407,12 +515,23 @@
               "type": "string"
             }
           },
+          "source": {
+            "type": "string",
+            "description": "Existing account (G...) to simulate as. Its sequence number is read from the ledger; a missing account is an error. Never a secret key."
+          },
+          "headroom_percent": {
+            "type": "number",
+            "description": "Share of a network limit a resource may use before the result warns. Defaults to 80."
+          },
           "trace": {
             "type": "boolean",
             "description": "Build the cross-contract call tree from the simulation's diagnostic events."
           }
         },
-        "required": ["contract_id", "function"]
+        "required": [
+          "contract_id",
+          "function"
+        ]
       },
       "SimulateResult": {
         "type": "object",
@@ -446,6 +565,24 @@
           },
           "error": {
             "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageReport"
+          },
+          "fees": {
+            "$ref": "#/components/schemas/FeeRecommendation"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "error_explanation": {
+            "$ref": "#/components/schemas/ErrorExplanation"
           },
           "return_value": {},
           "return_value_xdr": {
@@ -497,32 +634,153 @@
           "latest_ledger"
         ]
       },
+      "UsageReport": {
+        "type": "object",
+        "description": "Each simulated resource as a share of the network's per-transaction limit.",
+        "properties": {
+          "resources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "used": { "type": "integer", "format": "int64" },
+                "limit": { "type": "integer", "format": "int64" },
+                "percent": { "type": "number" },
+                "over_headroom": { "type": "boolean" }
+              }
+            }
+          },
+          "headroom_percent": { "type": "number" },
+          "warning": { "type": "string" }
+        }
+      },
+      "FeeRecommendation": {
+        "type": "object",
+        "description": "Recommended inclusion fees from recent Soroban fee percentiles (getFeeStats).",
+        "properties": {
+          "resource_fee_stroops": { "type": "integer", "format": "int64" },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "level": { "type": "string", "enum": ["low", "median", "high"] },
+                "percentile": { "type": "integer" },
+                "inclusion_fee_stroops": { "type": "integer", "format": "int64" },
+                "total_fee_stroops": { "type": "integer", "format": "int64" },
+                "total_xlm": { "type": "string" }
+              }
+            }
+          },
+          "source": { "type": "string" },
+          "ledger_count": { "type": "integer" },
+          "transaction_count": { "type": "integer" },
+          "latest_ledger": { "type": "integer" },
+          "note": { "type": "string" }
+        }
+      },
+      "ErrorExplanation": {
+        "type": "object",
+        "description": "What a failing call's error means: a contract error named from the contract's error enum, or a host error type and code described.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["contract", "host"]
+          },
+          "raw": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "enum": {
+            "type": "string"
+          },
+          "doc": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
       "FootprintEntry": {
         "type": "object",
         "description": "A ledger entry the call touches. The called contract is named self.",
         "properties": {
-          "access": { "type": "string", "enum": ["read_only", "read_write"] },
-          "kind": { "type": "string" },
-          "contract": { "type": "string" },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read_only",
+              "read_write"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "contract": {
+            "type": "string"
+          },
           "key": {},
-          "durability": { "type": "string" },
-          "hash": { "type": "string" },
-          "account": { "type": "string" },
-          "label": { "type": "string" }
+          "durability": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
         }
       },
       "TraceFrame": {
         "type": "object",
         "description": "One contract call in the simulated call tree.",
         "properties": {
-          "contract": { "type": "string" },
-          "function": { "type": "string" },
-          "args": { "type": "array", "items": {} },
-          "arg_names": { "type": "array", "items": { "type": "string" } },
-          "returned": { "type": "boolean" },
+          "contract": {
+            "type": "string"
+          },
+          "function": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {}
+          },
+          "arg_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "returned": {
+            "type": "boolean"
+          },
           "return": {},
-          "error": { "type": "string" },
-          "calls": { "type": "array", "items": { "$ref": "#/components/schemas/TraceFrame" } }
+          "error": {
+            "type": "string"
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceFrame"
+            }
+          }
         }
       },
       "Cost": {
@@ -572,7 +830,10 @@
             }
           }
         },
-        "required": ["read_only", "read_write"]
+        "required": [
+          "read_only",
+          "read_write"
+        ]
       },
       "RestoreInfo": {
         "type": "object",
@@ -584,7 +845,9 @@
             "type": "string"
           }
         },
-        "required": ["min_resource_fee_stroops"]
+        "required": [
+          "min_resource_fee_stroops"
+        ]
       },
       "Event": {
         "type": "object",
@@ -603,7 +866,10 @@
             "type": "boolean"
           }
         },
-        "required": ["type", "in_successful_contract_call"]
+        "required": [
+          "type",
+          "in_successful_contract_call"
+        ]
       },
       "AuthEntry": {
         "type": "object",
@@ -621,7 +887,9 @@
             "type": "string"
           }
         },
-        "required": ["is_source_account"]
+        "required": [
+          "is_source_account"
+        ]
       },
       "AuthorizedInvocation": {
         "type": "object",
@@ -752,7 +1020,10 @@
           },
           "durability": {
             "type": "string",
-            "enum": ["persistent", "temporary"]
+            "enum": [
+              "persistent",
+              "temporary"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/HealthStatus"
@@ -772,7 +1043,14 @@
       },
       "HealthStatus": {
         "type": "string",
-        "enum": ["healthy", "warning", "critical", "expired", "missing", "unknown"]
+        "enum": [
+          "healthy",
+          "warning",
+          "critical",
+          "expired",
+          "missing",
+          "unknown"
+        ]
       },
       "CheckResult": {
         "type": "object",
@@ -802,7 +1080,13 @@
             "type": "integer"
           }
         },
-        "required": ["contract_id", "ok", "status", "checks", "latest_ledger"]
+        "required": [
+          "contract_id",
+          "ok",
+          "status",
+          "checks",
+          "latest_ledger"
+        ]
       },
       "Check": {
         "type": "object",
@@ -812,13 +1096,22 @@
           },
           "outcome": {
             "type": "string",
-            "enum": ["pass", "warn", "fail", "skip"]
+            "enum": [
+              "pass",
+              "warn",
+              "fail",
+              "skip"
+            ]
           },
           "detail": {
             "type": "string"
           }
         },
-        "required": ["name", "outcome", "detail"]
+        "required": [
+          "name",
+          "outcome",
+          "detail"
+        ]
       },
       "BatchRequest": {
         "type": "object",
@@ -830,7 +1123,9 @@
             }
           }
         },
-        "required": ["checks"]
+        "required": [
+          "checks"
+        ]
       },
       "NamedCheck": {
         "type": "object",
@@ -864,10 +1159,15 @@
           },
           "data_durability": {
             "type": "string",
-            "enum": ["persistent", "temporary"]
+            "enum": [
+              "persistent",
+              "temporary"
+            ]
           }
         },
-        "required": ["contract_id"]
+        "required": [
+          "contract_id"
+        ]
       },
       "BatchResult": {
         "type": "object",
@@ -885,7 +1185,11 @@
             }
           }
         },
-        "required": ["ok", "errored", "items"]
+        "required": [
+          "ok",
+          "errored",
+          "items"
+        ]
       },
       "BatchItem": {
         "type": "object",
@@ -903,7 +1207,10 @@
             "type": "string"
           }
         },
-        "required": ["name", "contract_id"]
+        "required": [
+          "name",
+          "contract_id"
+        ]
       }
     }
   }

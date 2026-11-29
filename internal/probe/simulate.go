@@ -33,6 +33,14 @@ type SimulateRequest struct {
 	// reports the spread between the runs. It is how a noisy estimate is
 	// told apart from a stable one.
 	Repeat int `json:"repeat,omitempty"`
+	// Source, when set, is the account ("G...") the call is simulated as.
+	// The account must exist: its sequence number is read from the ledger,
+	// so calls whose behavior depends on the invoker see the real one.
+	// Empty means the configured placeholder source account.
+	Source string `json:"source,omitempty"`
+	// HeadroomPercent is the share of a network limit a resource may use
+	// before the result warns about it. Zero means DefaultHeadroomPercent.
+	HeadroomPercent float64 `json:"headroom_percent,omitempty"`
 	// Trace builds the cross-contract call tree from the simulation's
 	// diagnostic events.
 	Trace bool `json:"trace,omitempty"`
@@ -44,6 +52,10 @@ type SimulateRequest struct {
 	// Decimals, when set, formats integer return values as token amounts
 	// with this decimal count.
 	Decimals *int `json:"decimals,omitempty"`
+	// DisableTypedDecoding, when true, skips ABI-guided argument annotation
+	// and returns arguments as given. Set by Check when a WASM hash mismatch
+	// is detected, since the cataloged interface may not match the live code.
+	DisableTypedDecoding bool `json:"-"`
 }
 
 // ErrBaselineMismatch is returned when a baseline names a different contract
@@ -239,6 +251,9 @@ type SimulateResult struct {
 	Success bool `json:"success"`
 	// Error carries the simulation failure message when Success is false.
 	Error string `json:"error,omitempty"`
+	// ErrorExplanation names the error in Error: a contract error is mapped
+	// to its error enum case, a host error to what its type and code mean.
+	ErrorExplanation *ErrorExplanation `json:"error_explanation,omitempty"`
 
 	// ReturnValue is the decoded return value, JSON-marshalable.
 	ReturnValue any `json:"return_value"`
@@ -278,8 +293,21 @@ type SimulateResult struct {
 	// Events are decoded diagnostic events from the simulation.
 	Events []Event `json:"events,omitempty"`
 
+	// CallTree is the nested cross-contract invocation tree reconstructed
+	// from diagnostic events when Trace is requested.
+	CallTree []*TraceFrame `json:"call_tree,omitempty"`
+
 	// Auth lists the authorization entries the call requires.
 	Auth []AuthEntry `json:"auth,omitempty"`
+
+	// Usage compares each resource with the network's per-transaction
+	// limit, and warns when one is over the headroom threshold.
+	Usage *UsageReport `json:"usage,omitempty"`
+	// Fees recommends inclusion fees from recent network fee stats.
+	Fees *FeeRecommendation `json:"fees,omitempty"`
+	// Notes explain information that could not be added, such as limits
+	// or fee stats the RPC did not return.
+	Notes []string `json:"notes,omitempty"`
 
 	// LatestLedger is the ledger the simulation ran against.
 	LatestLedger uint32 `json:"latest_ledger"`
@@ -347,8 +375,14 @@ func (p *Prober) Simulate(ctx context.Context, req SimulateRequest) (*SimulateRe
 		req.Repeat = 1
 	}
 
+	source, sequence, err := p.simulationSource(ctx, req.Source)
+	if err != nil {
+		return nil, err
+	}
+
 	envelope, err := stellar.BuildInvocationTx(stellar.InvocationParams{
-		SourceAccount: p.source,
+		SourceAccount: source,
+		Sequence:      sequence,
 		Contract:      contract,
 		Function:      req.Function,
 		Args:          args,
@@ -369,7 +403,7 @@ func (p *Prober) Simulate(ctx context.Context, req SimulateRequest) (*SimulateRe
 			return nil, err
 		}
 
-		built, err := p.buildSimulateResult(req, resp)
+		built, err := p.buildSimulateResult(ctx, req, resp)
 		if err != nil {
 			return nil, err
 		}
@@ -384,6 +418,13 @@ func (p *Prober) Simulate(ctx context.Context, req SimulateRequest) (*SimulateRe
 
 	result.Signature = typed.signature
 	result.ABINote = typed.note
+	result.Source = source
+	if result.Success {
+		p.addLimitsAndFees(ctx, req, result)
+	}
+	if !result.Success {
+		result.ErrorExplanation = p.explainFailure(ctx, req.ContractID, result.Error)
+	}
 	if req.Trace {
 		if err := p.addTrace(ctx, result, lastResp.EventsXDR); err != nil {
 			return nil, err
@@ -458,7 +499,10 @@ type typedArgs struct {
 // helpfully.
 func (p *Prober) typeArgs(ctx context.Context, req SimulateRequest) (typedArgs, error) {
 	out := typedArgs{args: req.Args}
-	if p.abi == nil {
+	if p.abi == nil || req.DisableTypedDecoding {
+		if req.DisableTypedDecoding {
+			out.note = "typed decoding disabled due to SoroVault WASM hash mismatch"
+		}
 		return out, nil
 	}
 	typer, ok := p.codec.(interface{ HasType(string) bool })
@@ -505,7 +549,7 @@ func (p *Prober) typeArgs(ctx context.Context, req SimulateRequest) (typedArgs, 
 	return out, nil
 }
 
-func (p *Prober) buildSimulateResult(req SimulateRequest, resp protocol.SimulateTransactionResponse) (*SimulateResult, error) {
+func (p *Prober) buildSimulateResult(ctx context.Context, req SimulateRequest, resp protocol.SimulateTransactionResponse) (*SimulateResult, error) {
 	result := &SimulateResult{
 		ContractID:   req.ContractID,
 		Function:     req.Function,
@@ -564,7 +608,11 @@ func (p *Prober) buildSimulateResult(req SimulateRequest, resp protocol.Simulate
 	}
 
 	if len(resp.Results) > 0 && resp.Results[0].AuthXDR != nil && len(*resp.Results[0].AuthXDR) > 0 {
-		result.Auth = p.decodeAuthEntries(*resp.Results[0].AuthXDR)
+		source := p.source
+		if req.Source != "" {
+			source = req.Source
+		}
+		result.Auth = p.decodeAuthEntries(*resp.Results[0].AuthXDR, source)
 	}
 
 	result.Cost.EstimatedTotalFee = EstimateTotalFee(result.Cost.ResourceFee, p.baseFee)
@@ -578,10 +626,23 @@ func (p *Prober) buildSimulateResult(req SimulateRequest, resp protocol.Simulate
 		result.Events = events
 	}
 
+	if req.Trace {
+		frames, err := buildCallTrace(resp.EventsXDR)
+		if err != nil {
+			p.log.Debug("could not build call tree", "err", err)
+		} else {
+			p.nameTraceArgs(ctx, frames)
+			result.CallTree = frames
+		}
+	}
+
 	return result, nil
 }
 
-func (p *Prober) decodeAuthEntries(raw []string) []AuthEntry {
+// decodeAuthEntries decodes the authorizations a call needs. source is the
+// transaction's source account: entries it signs with the transaction are
+// marked IsSourceAccount, and every other entry needs its own signer.
+func (p *Prober) decodeAuthEntries(raw []string, source string) []AuthEntry {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -596,7 +657,7 @@ func (p *Prober) decodeAuthEntries(raw []string) []AuthEntry {
 		ae := AuthEntry{}
 		switch entry.Credentials.Type {
 		case xdr.SorobanCredentialsTypeSorobanCredentialsSourceAccount:
-			ae.Address = p.source
+			ae.Address = source
 			ae.IsSourceAccount = true
 		case xdr.SorobanCredentialsTypeSorobanCredentialsAddress:
 			if entry.Credentials.Address != nil {
@@ -604,21 +665,21 @@ func (p *Prober) decodeAuthEntries(raw []string) []AuthEntry {
 					ae.Address = s
 				}
 			}
-			ae.IsSourceAccount = (ae.Address != "" && ae.Address == p.source)
+			ae.IsSourceAccount = (ae.Address != "" && ae.Address == source)
 		case xdr.SorobanCredentialsTypeSorobanCredentialsAddressV2:
 			if entry.Credentials.AddressV2 != nil {
 				if s, err := entry.Credentials.AddressV2.Address.String(); err == nil {
 					ae.Address = s
 				}
 			}
-			ae.IsSourceAccount = (ae.Address != "" && ae.Address == p.source)
+			ae.IsSourceAccount = (ae.Address != "" && ae.Address == source)
 		case xdr.SorobanCredentialsTypeSorobanCredentialsAddressWithDelegates:
 			if entry.Credentials.AddressWithDelegates != nil {
 				if s, err := entry.Credentials.AddressWithDelegates.AddressCredentials.Address.String(); err == nil {
 					ae.Address = s
 				}
 			}
-			ae.IsSourceAccount = (ae.Address != "" && ae.Address == p.source)
+			ae.IsSourceAccount = (ae.Address != "" && ae.Address == source)
 		default:
 			ae.IsSourceAccount = false
 		}
