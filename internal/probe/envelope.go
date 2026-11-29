@@ -72,7 +72,7 @@ func (p *Prober) SimulateEnvelope(ctx context.Context, req EnvelopeRequest) (*Si
 	if err != nil {
 		return nil, err
 	}
-	result, err := p.buildSimulateResult(call, resp)
+	result, err := p.buildSimulateResult(ctx, call, resp)
 	if err != nil {
 		return nil, err
 	}

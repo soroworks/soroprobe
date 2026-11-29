@@ -160,6 +160,13 @@ func renderSimulate(w io.Writer, r *probe.SimulateResult) error {
 	bw.printf("  min resource fee   %s\n", stroops(r.Cost.MinResourceFee))
 	bw.printf("  estimated total fee %s\n", stroops(r.Cost.EstimatedTotalFee))
 
+	if len(r.CallTree) > 0 {
+		bw.printf("\n%s\n", s.bold("call tree"))
+		for _, frame := range r.CallTree {
+			renderCallFrame(bw, s, frame, "  ")
+		}
+	}
+
 	if len(r.Auth) > 0 {
 		bw.printf("\n%s\n", s.bold("authorizations"))
 		for _, a := range r.Auth {
@@ -712,6 +719,41 @@ func renderAuthorizedInvocation(bw *bufWriter, s styler, inv *probe.AuthorizedIn
 	}
 }
 
+func renderCallFrame(bw *bufWriter, s styler, frame *probe.TraceFrame, indent string) {
+	var args []string
+	for _, arg := range frame.Args {
+		b, err := json.Marshal(arg)
+		if err != nil {
+			args = append(args, fmt.Sprint(arg))
+		} else {
+			args = append(args, string(b))
+		}
+	}
+	target := frame.Function
+	if frame.Contract != "" {
+		target = frame.Contract + "::" + frame.Function
+	}
+	line := fmt.Sprintf("%s%s(%s)", indent, target, strings.Join(args, ", "))
+	if frame.Returned {
+		ret := "(void)"
+		if frame.Return != nil {
+			if b, err := json.Marshal(frame.Return); err == nil {
+				ret = string(b)
+			} else {
+				ret = fmt.Sprint(frame.Return)
+			}
+		}
+		line += " -> " + ret
+	}
+	bw.printf("%s\n", line)
+	if frame.Error != "" {
+		bw.printf("%s  %s %s\n", indent, s.red("error:"), frame.Error)
+	}
+	for _, child := range frame.Calls {
+		renderCallFrame(bw, s, child, indent+"  ")
+	}
+}
+
 // firstNotPassing describes the first step with the given outcome, or
 // returns "" when there is none.
 func firstNotPassing(r *probe.CheckResult, outcome probe.CheckOutcome) string {
@@ -762,4 +804,27 @@ func renderErrorExplanation(bw *bufWriter, s styler, e *probe.ErrorExplanation) 
 		bw.printf("    %s\n", s.dim("note: "+e.Note))
 	}
 	bw.printf("\n")
+}
+
+func renderNetwork(w io.Writer, r *probe.NetworkResult, configuredPassphrase string) error {
+	s := styler{on: colorEnabled(w)}
+	bw := &bufWriter{w: w}
+
+	bw.printf("%-18s %s\n", s.bold("rpc url"), redactURL(r.RPCURL))
+
+	statusStr := s.red(r.Status)
+	if r.Status == "healthy" {
+		statusStr = s.green(r.Status)
+	}
+	bw.printf("%-18s %s\n", s.bold("health"), statusStr)
+	bw.printf("%-18s %d\n", s.bold("latest ledger"), r.LatestLedger)
+	bw.printf("%-18s %d\n", s.bold("protocol"), r.ProtocolVersion)
+
+	if r.PassphraseMatch {
+		bw.printf("%-18s %s\n", s.bold("passphrase"), r.NetworkPassphrase)
+	} else {
+		bw.printf("%-18s %s %s\n", s.bold("passphrase"), s.red(r.NetworkPassphrase), s.red(fmt.Sprintf("(mismatch with configured %q)", configuredPassphrase)))
+	}
+
+	return bw.err
 }

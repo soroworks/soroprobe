@@ -73,6 +73,7 @@ well-formed transaction, and that account need not exist or hold a balance.`,
 	flags.String("log-level", "", fmt.Sprintf("debug, info, warn or error (env %s) (default %q)", config.EnvLogLevel, config.DefaultLogLevel))
 	flags.String("log-format", "", fmt.Sprintf("text or json (env %s) (default %q)", config.EnvLogFormat, config.DefaultLogFormat))
 	flags.Duration("timeout", 0, fmt.Sprintf("per-request RPC timeout (env %s)", config.EnvTimeout))
+	flags.Int("retries", config.DefaultMaxRetries, fmt.Sprintf("number of retries for transient RPC errors (env %s)", config.EnvRPCRetries))
 	flags.String("warn", "", `remaining-TTL warning threshold as a duration (e.g. "7d", "36h")`)
 	flags.String("critical", "", `remaining-TTL critical threshold as a duration (e.g. "1d", "12h")`)
 	flags.Uint32("warn-ledgers", 0, "flag entries with fewer than this many ledgers of TTL left")
@@ -93,6 +94,7 @@ well-formed transaction, and that account need not exist or hold a balance.`,
 		newSimulateCmd(opts),
 		newInspectCmd(opts),
 		newCheckCmd(opts),
+		newNetworkCmd(opts),
 		newCompatCmd(opts),
 		newCompareCmd(opts),
 		newBalanceCmd(opts),
@@ -154,6 +156,9 @@ func (o *options) applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) err
 	}
 	if flags.Changed("timeout") {
 		cfg.Timeout, _ = flags.GetDuration("timeout")
+	}
+	if flags.Changed("retries") {
+		cfg.Retries, _ = flags.GetInt("retries")
 	}
 	if flags.Changed("warn") && flags.Changed("warn-ledgers") {
 		return errors.New("giving both --warn and --warn-ledgers is an error")
@@ -269,6 +274,7 @@ func newLiveProber(cfg config.Config, abiFromChain bool) (*probe.Prober, func(),
 		URL:     cfg.RPCURL,
 		Timeout: cfg.Timeout,
 		Logger:  log,
+		Retries: cfg.Retries,
 	})
 	if err != nil {
 		return nil, nil, err

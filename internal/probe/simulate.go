@@ -44,6 +44,10 @@ type SimulateRequest struct {
 	// Decimals, when set, formats integer return values as token amounts
 	// with this decimal count.
 	Decimals *int `json:"decimals,omitempty"`
+	// DisableTypedDecoding, when true, skips ABI-guided argument annotation
+	// and returns arguments as given. Set by Check when a WASM hash mismatch
+	// is detected, since the cataloged interface may not match the live code.
+	DisableTypedDecoding bool `json:"-"`
 }
 
 // ErrBaselineMismatch is returned when a baseline names a different contract
@@ -281,6 +285,10 @@ type SimulateResult struct {
 	// Events are decoded diagnostic events from the simulation.
 	Events []Event `json:"events,omitempty"`
 
+	// CallTree is the nested cross-contract invocation tree reconstructed
+	// from diagnostic events when Trace is requested.
+	CallTree []*TraceFrame `json:"call_tree,omitempty"`
+
 	// Auth lists the authorization entries the call requires.
 	Auth []AuthEntry `json:"auth,omitempty"`
 
@@ -372,7 +380,7 @@ func (p *Prober) Simulate(ctx context.Context, req SimulateRequest) (*SimulateRe
 			return nil, err
 		}
 
-		built, err := p.buildSimulateResult(req, resp)
+		built, err := p.buildSimulateResult(ctx, req, resp)
 		if err != nil {
 			return nil, err
 		}
@@ -464,7 +472,10 @@ type typedArgs struct {
 // helpfully.
 func (p *Prober) typeArgs(ctx context.Context, req SimulateRequest) (typedArgs, error) {
 	out := typedArgs{args: req.Args}
-	if p.abi == nil {
+	if p.abi == nil || req.DisableTypedDecoding {
+		if req.DisableTypedDecoding {
+			out.note = "typed decoding disabled due to SoroVault WASM hash mismatch"
+		}
 		return out, nil
 	}
 	typer, ok := p.codec.(interface{ HasType(string) bool })
@@ -511,7 +522,7 @@ func (p *Prober) typeArgs(ctx context.Context, req SimulateRequest) (typedArgs, 
 	return out, nil
 }
 
-func (p *Prober) buildSimulateResult(req SimulateRequest, resp protocol.SimulateTransactionResponse) (*SimulateResult, error) {
+func (p *Prober) buildSimulateResult(ctx context.Context, req SimulateRequest, resp protocol.SimulateTransactionResponse) (*SimulateResult, error) {
 	result := &SimulateResult{
 		ContractID:   req.ContractID,
 		Function:     req.Function,
@@ -582,6 +593,16 @@ func (p *Prober) buildSimulateResult(req SimulateRequest, resp protocol.Simulate
 		p.log.Debug("could not decode diagnostic events", "err", err)
 	} else {
 		result.Events = events
+	}
+
+	if req.Trace {
+		frames, err := buildCallTrace(resp.EventsXDR)
+		if err != nil {
+			p.log.Debug("could not build call tree", "err", err)
+		} else {
+			p.nameTraceArgs(ctx, frames)
+			result.CallTree = frames
+		}
 	}
 
 	return result, nil
