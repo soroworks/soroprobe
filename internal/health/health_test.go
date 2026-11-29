@@ -67,6 +67,53 @@ func TestEvaluateUsesMeasuredCloseTime(t *testing.T) {
 	assert.Equal(t, 40*time.Second, got.EstimatedTimeLeft)
 }
 
+func TestThresholdOverrideJSONRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	// Both pointer fields are set so their JSON tags and values are exercised
+	// rather than omitted by omitempty.
+	original := health.ThresholdOverride{
+		Warn:     ptr(120_960),
+		Critical: ptr(17_280),
+	}
+
+	data, err := json.Marshal(original)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var decoded health.ThresholdOverride
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	assert.Equal(t, original, decoded)
+}
+
+func TestThresholdOverridesJSONRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	// Every per-kind override, and both thresholds inside each, is populated so
+	// no field is dropped by omitempty.
+	original := health.ThresholdOverrides{
+		Instance: &health.ThresholdOverride{Warn: ptr(120_960), Critical: ptr(17_280)},
+		Code:     &health.ThresholdOverride{Warn: ptr(60_480), Critical: ptr(8_640)},
+		Data:     &health.ThresholdOverride{Warn: ptr(30_240), Critical: ptr(4_320)},
+	}
+
+	data, err := json.Marshal(original)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var decoded health.ThresholdOverrides
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	assert.Equal(t, original, decoded)
+}
+
 func TestResolveThresholdsPerKindFallsBackIndependently(t *testing.T) {
 	t.Parallel()
 
@@ -77,6 +124,61 @@ func TestResolveThresholdsPerKindFallsBackIndependently(t *testing.T) {
 	})
 	assert.Equal(t, health.Thresholds{Warn: 500, Critical: 100}, got)
 	assert.Equal(t, global, health.ResolveThresholds(health.EntryKindCode, global, health.ThresholdOverrides{}))
+}
+
+func TestResolveThresholdsEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	global := health.Thresholds{Warn: 1000, Critical: 100}
+
+	// Table-driven edge cases: empty input, invalid input, and boundary values.
+	tests := []struct {
+		name      string
+		kind      health.EntryKind
+		global    health.Thresholds
+		overrides health.ThresholdOverrides
+		want      health.Thresholds
+	}{
+		{
+			name:      "empty input kind with zero global and empty overrides returns zero thresholds",
+			kind:      health.EntryKind(""),
+			global:    health.Thresholds{},
+			overrides: health.ThresholdOverrides{},
+			want:      health.Thresholds{Warn: 0, Critical: 0},
+		},
+		{
+			name:   "invalid input kind ignores configured overrides and falls back to global",
+			kind:   health.EntryKind("invalid_or_unknown_kind"),
+			global: global,
+			overrides: health.ThresholdOverrides{
+				Instance: &health.ThresholdOverride{Warn: ptr(500), Critical: ptr(50)},
+				Code:     &health.ThresholdOverride{Warn: ptr(400), Critical: ptr(40)},
+				Data:     &health.ThresholdOverride{Warn: ptr(300), Critical: ptr(30)},
+			},
+			want: global,
+		},
+		{
+			name:   "boundary values override global with exact zero and maximum uint32 thresholds",
+			kind:   health.EntryKindData,
+			global: global,
+			overrides: health.ThresholdOverrides{
+				Data: &health.ThresholdOverride{
+					Warn:     ptr(^uint32(0)),
+					Critical: ptr(0),
+				},
+			},
+			want: health.Thresholds{Warn: ^uint32(0), Critical: 0},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := health.ResolveThresholds(tt.kind, tt.global, tt.overrides)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestEvaluateExpiredHasNegativeTime(t *testing.T) {
