@@ -764,3 +764,12 @@ func TestCheckStandardFailureExitsOne(t *testing.T) {
 	assert.Contains(t, out, "standard:sep41:")
 	assert.Contains(t, out, "FAIL")
 }
+
+func TestServeHelpNamesEveryUnauthenticatedRoute(t *testing.T) {
+	// The router keeps /healthz, /readyz and /openapi.json outside the token
+	// check; the help must not tell operators only /healthz is open.
+	long := newServeCmd(&options{}).Long
+	for _, route := range []string{"/healthz", "/readyz", "/openapi.json"} {
+		assert.Contains(t, long, route)
+	}
+}

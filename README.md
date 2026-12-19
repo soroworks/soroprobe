@@ -1278,8 +1278,9 @@ soroprobe serve --addr 0.0.0.0:8080       # or: serve --api-token <token>
 
 With a token set, every route under `/v1` requires
 `Authorization: Bearer <token>`; anything else is a **401** with a
-`WWW-Authenticate` header. `/healthz` never requires auth, so a liveness probe
-needs no credential. Unset keeps today's open behaviour. Two details are
+`WWW-Authenticate` header. `/healthz`, `/readyz` and `/openapi.json` never
+require auth, so liveness and readiness probes need no credential and the API
+description stays readable. Unset keeps today's open behaviour. Two details are
 enforced rather than advised:
 
 - **Tokens shorter than 16 characters are rejected at startup.** A token short
@@ -1347,6 +1348,22 @@ curl -s localhost:8080/v1/simulate -d '{
 
 A baseline for a different contract or function is a **400**: it describes a
 call that was never made.
+
+The body also takes the other `simulate` options:
+
+| Field | CLI flag | Meaning |
+|---|---|---|
+| `source` | `--source` | Existing account (`G…`) to simulate as; its sequence number and authorizations are used. A secret key, a malformed address or an account the network does not have is a **400**. |
+| `decimals` | `--decimals` | Format an integer return value as a token amount (`return_value_formatted`); 0 to 77. |
+| `headroom_percent` | `--headroom` | Share of a network limit a resource may use before the result warns (default 80). |
+| `trace` | `--trace` | Build the cross-contract call tree. |
+
+```bash
+curl -s localhost:8080/v1/simulate -d '{
+  "contract_id": "CDLZ…", "function": "balance", "args": ["address:G…"],
+  "source": "G…", "decimals": 7
+}' | jq .return_value_formatted
+```
 
 ### `GET /v1/inspect/{contract}`
 

@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/stellar/go-stellar-sdk/strkey"
 
 	"github.com/soroworks/soroprobe/internal/abi"
 	"github.com/soroworks/soroprobe/internal/health"
@@ -89,6 +91,40 @@ type simulateBody struct {
 	// MaxIncreasePercent is the largest tolerated percentage increase in any
 	// cost figure. It only has an effect alongside a baseline.
 	MaxIncreasePercent *float64 `json:"max_increase_percent,omitempty"`
+	// Source is the existing account ("G...") to simulate as, as --source.
+	Source string `json:"source,omitempty"`
+	// Decimals formats integer return values as token amounts, as --decimals.
+	Decimals *int `json:"decimals,omitempty"`
+	// HeadroomPercent and Trace were documented in openapi.json but rejected
+	// as unknown fields; they mirror --headroom and --trace.
+	HeadroomPercent float64 `json:"headroom_percent,omitempty"`
+	Trace           bool    `json:"trace,omitempty"`
+}
+
+// maxSimulateDecimals bounds decimals. The largest Soroban integer, a u256,
+// has 78 digits, so more decimals than that only pads zeros, and the
+// formatter pads one digit at a time: an unbounded value from the network
+// would let a single request spend quadratic CPU.
+const maxSimulateDecimals = 77
+
+// validate rejects option values the prober would otherwise turn into an
+// upstream (502) error or silently ignore.
+func (b simulateBody) validate() error {
+	if b.Source != "" {
+		if strkey.IsValidEd25519SecretSeed(strings.TrimSpace(b.Source)) {
+			return probe.ErrSecretKey
+		}
+		if !strkey.IsValidEd25519PublicKey(strings.TrimSpace(b.Source)) {
+			return fmt.Errorf("source must be an account address (G...), got %q", b.Source)
+		}
+	}
+	if b.Decimals != nil && (*b.Decimals < 0 || *b.Decimals > maxSimulateDecimals) {
+		return fmt.Errorf("decimals must be between 0 and %d, got %d", maxSimulateDecimals, *b.Decimals)
+	}
+	if math.IsNaN(b.HeadroomPercent) || b.HeadroomPercent < 0 || b.HeadroomPercent > 100 {
+		return fmt.Errorf("headroom_percent must be between 0 and 100, got %v", b.HeadroomPercent)
+	}
+	return nil
 }
 
 // maxAPIBatchChecks is lower than probe.MaxBatchChecks because the whole
@@ -136,6 +172,10 @@ func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("contract_id and function are required"))
 		return
 	}
+	if err := body.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 
 	result, err := s.prober.Simulate(r.Context(), probe.SimulateRequest{
 		ContractID:         body.ContractID,
@@ -143,6 +183,10 @@ func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
 		Args:               body.Args,
 		Baseline:           body.Baseline,
 		MaxIncreasePercent: body.MaxIncreasePercent,
+		Source:             body.Source,
+		Decimals:           body.Decimals,
+		HeadroomPercent:    body.HeadroomPercent,
+		Trace:              body.Trace,
 	})
 	if err != nil {
 		writeError(w, statusForError(err), err)
@@ -315,7 +359,9 @@ func statusForError(err error) int {
 	case errors.Is(err, abi.ErrNoSuchFunction),
 		errors.Is(err, probe.ErrInvalidBatch),
 		errors.Is(err, abi.ErrArgumentCount),
-		errors.Is(err, probe.ErrBaselineMismatch):
+		errors.Is(err, probe.ErrBaselineMismatch),
+		// The caller named a source account the network does not have.
+		errors.Is(err, probe.ErrAccountNotFound):
 		return http.StatusBadRequest
 	case strings.Contains(msg, "invalid contract id"),
 		strings.Contains(msg, "argument "),

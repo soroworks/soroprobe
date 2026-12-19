@@ -526,6 +526,20 @@
           "trace": {
             "type": "boolean",
             "description": "Build the cross-contract call tree from the simulation's diagnostic events."
+          },
+          "decimals": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 77,
+            "description": "Format an integer return value as a token amount with this decimal count, in return_value_formatted."
+          },
+          "baseline": {
+            "type": "object",
+            "description": "A saved simulation report (the shape of a --json report) to compare the cost against. A baseline for another contract or function is a 400."
+          },
+          "max_increase_percent": {
+            "type": "number",
+            "description": "Largest tolerated percentage increase in any cost figure. Only has an effect alongside baseline."
           }
         },
         "required": [

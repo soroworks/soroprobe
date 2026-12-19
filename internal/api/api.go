@@ -71,8 +71,9 @@ type Options struct {
 	// CORSOrigins is the exact-origin allow-list. Empty disables CORS.
 	CORSOrigins []string
 	// APIToken, when non-empty, requires "Authorization: Bearer <token>" on
-	// every /v1 route. /healthz stays open, so a liveness probe needs no
-	// credential. Empty keeps the API unauthenticated, exactly as before.
+	// every /v1 route. /healthz, /readyz and /openapi.json stay open, so a
+	// probe needs no credential. Empty keeps the API unauthenticated, exactly
+	// as before.
 	// The token must meet config.MinAPITokenLength; Config.Validate enforces
 	// that at startup.
 	APIToken string

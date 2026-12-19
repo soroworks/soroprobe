@@ -152,8 +152,8 @@ type Config struct {
 	InspectCacheTTL time.Duration `json:"inspect_cache_ttl"`
 
 	// APIToken, when set, requires "Authorization: Bearer <token>" on the
-	// HTTP API's /v1 routes; /healthz stays open so a probe needs no
-	// credential. Empty keeps the API unauthenticated. It is a secret, so it
+	// HTTP API's /v1 routes; /healthz, /readyz and /openapi.json stay open
+	// so a probe needs no credential. Empty keeps the API unauthenticated. It is a secret, so it
 	// is deliberately absent from the config file and the environment is the
 	// place to set it (or the --api-token flag).
 	APIToken string `json:"-"`

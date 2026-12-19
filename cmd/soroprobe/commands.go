@@ -942,8 +942,9 @@ services. The API is read-only, exactly like the CLI.
 
 The API is unauthenticated by default, which is fine on a private network. Set
 API_TOKEN (or --api-token) to require "Authorization: Bearer <token>" on every
-/v1 route; /healthz stays open so a liveness probe needs no credential. A
-token shorter than 16 characters is rejected at startup.`,
+/v1 route. /healthz, /readyz and /openapi.json stay open, so liveness and
+readiness probes need no credential and the API description stays readable.
+A token shorter than 16 characters is rejected at startup.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if addr != "" {
