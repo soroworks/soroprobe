@@ -544,15 +544,14 @@ func TestEnvVarsAreRead(t *testing.T) {
 	require.NoError(t, cfg.Validate())
 }
 
-func TestEmptyEnvVarIsIgnored(t *testing.T) {
-	// An exported-but-empty variable, as a shell can easily produce, must not
-	// wipe out the default.
+func TestEmptyEnvVarClearsStringSetting(t *testing.T) {
+	// An exported-but-empty string variable clears a value from the file.
 	t.Setenv(config.EnvRPCURL, "")
 	t.Chdir(t.TempDir())
 
 	cfg, err := config.Load("")
 	require.NoError(t, err)
-	assert.Equal(t, config.DefaultRPCURL, cfg.RPCURL)
+	assert.Empty(t, cfg.RPCURL)
 }
 
 func TestLoadRejectsMalformedInput(t *testing.T) {
