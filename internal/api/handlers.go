@@ -67,16 +67,21 @@ func (s *Server) cachedReadiness() (error, bool) {
 
 // writeReadiness renders a readiness result: 200 when the RPC endpoint is
 // ready, 503 otherwise. The reason is a fixed, classified string rather than
-// err.Error(): the underlying error for an unreachable endpoint wraps
-// whatever the RPC client returned, which can include the RPC URL and any API
-// key embedded in it. The full error is logged instead, where only the
-// operator can see it.
+// err.Error(): the underlying error can carry the RPC URL (with any API key
+// embedded in it) or the two network passphrases being compared, none of
+// which belong in an unauthenticated HTTP response. The detail is logged
+// instead, where only the operator can see it, and is left out entirely for
+// ErrWrongNetwork, whose detail is exactly the passphrases.
 func (s *Server) writeReadiness(w http.ResponseWriter, err error) {
 	if err == nil {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 		return
 	}
-	s.log.Warn("readiness check failed", "error", err)
+	if !errors.Is(err, probe.ErrWrongNetwork) {
+		s.log.Warn("readiness check failed", "error", err)
+	} else {
+		s.log.Warn("readiness check failed: wrong network")
+	}
 	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 		"status": "unready",
 		"reason": readinessReason(err),
