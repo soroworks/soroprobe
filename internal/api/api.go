@@ -41,8 +41,11 @@ type Server struct {
 	trustForwardedFor bool
 	tlsCert           string
 	tlsKey            string
-	limitMu           sync.Mutex
-	clients           map[string]*clientBucket
+	// timeouts are the http.Server and shutdown limits, derived from the
+	// per-request timeout so neither cuts off a request the router allows.
+	timeouts serverTimeouts
+	limitMu  sync.Mutex
+	clients  map[string]*clientBucket
 
 	// networkPassphrase is the network /readyz expects the RPC endpoint to
 	// serve.
@@ -128,6 +131,7 @@ func New(opts Options) *Server {
 		trustForwardedFor: opts.TrustForwardedFor,
 		tlsCert:           opts.TLSCert,
 		tlsKey:            opts.TLSKey,
+		timeouts:          timeoutsFor(opts.Timeout),
 		clients:           make(map[string]*clientBucket),
 	}
 
@@ -188,6 +192,9 @@ func cors(origins []string) func(http.Handler) http.Handler {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+			if ok {
+				w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
+			}
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -216,11 +223,55 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	return s.Serve(ctx, listener)
 }
 
+// serverTimeouts are the connection limits of the HTTP server and the grace
+// period of a graceful shutdown.
+type serverTimeouts struct {
+	ReadHeader time.Duration
+	Read       time.Duration
+	Write      time.Duration
+	Idle       time.Duration
+	Shutdown   time.Duration
+}
+
+// Fixed parts of serverTimeouts. Request bodies are capped at maxBodyBytes,
+// so a client that needs longer than readTimeout to send one is holding the
+// connection, not uploading. timeoutMargin is the room the server leaves on
+// top of the request timeout for the handler to write its answer (the
+// router's timeout response included) and for the final bytes to flush.
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	idleTimeout       = 120 * time.Second
+	timeoutMargin     = 5 * time.Second
+)
+
+// timeoutsFor derives the server limits from the per-request timeout.
+//
+// WriteTimeout runs from the end of the request headers to the end of the
+// response, so it must outlast the request timeout or a slow but legitimate
+// check would lose its answer mid-write; and the shutdown grace period must
+// outlast it too, or a shutdown cuts off requests the router still allows.
+// Before, the server set only ReadHeaderTimeout (slow bodies and idle
+// keep-alive connections were held open indefinitely) and shut down after a
+// fixed 10s while requests may run for 60s.
+func timeoutsFor(requestTimeout time.Duration) serverTimeouts {
+	return serverTimeouts{
+		ReadHeader: readHeaderTimeout,
+		Read:       readTimeout,
+		Write:      requestTimeout + timeoutMargin,
+		Idle:       idleTimeout,
+		Shutdown:   requestTimeout + 2*timeoutMargin,
+	}
+}
+
 // Serve runs the server on listener until ctx is canceled, then shuts it down gracefully.
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	srv := &http.Server{
 		Handler:           s.router,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: s.timeouts.ReadHeader,
+		ReadTimeout:       s.timeouts.Read,
+		WriteTimeout:      s.timeouts.Write,
+		IdleTimeout:       s.timeouts.Idle,
 	}
 	if s.tlsCert != "" {
 		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -253,9 +304,9 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.timeouts.Shutdown)
 		defer cancel()
-		s.log.Info("shutting down http api")
+		s.log.Info("shutting down http api", "grace", s.timeouts.Shutdown)
 		err := srv.Shutdown(shutdownCtx)
 		_ = listener.Close()
 		return err

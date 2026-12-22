@@ -166,11 +166,40 @@ func TestCheckBatchRejectsMalformedBatches(t *testing.T) {
 		"bad durability":   {Checks: []probe.NamedCheck{durability}},
 		"bad timeout":      {Checks: []probe.NamedCheck{badTimeout}},
 		"negative timeout": {Checks: []probe.NamedCheck{negativeTimeout}},
+		"unknown standard": {Checks: []probe.NamedCheck{unknownStandard(stellartest.SACContract)}},
 	}
 	for name, req := range tests {
 		_, err := p.CheckBatch(context.Background(), req)
 		assert.ErrorIs(t, err, probe.ErrInvalidBatch, name)
 	}
+}
+
+// TestCheckBatchRejectsUnknownStandardBeforeAnyRPCCall guards against an
+// unknown standard being discovered only after the batch has already spent
+// RPC calls on it, which is what --standard and the GET route both avoid.
+func TestCheckBatchRejectsUnknownStandardBeforeAnyRPCCall(t *testing.T) {
+	t.Parallel()
+	fake := stellartest.NewFake(t)
+	p := newProber(t, fake, health.DefaultThresholds)
+
+	_, err := p.CheckBatch(context.Background(), probe.BatchRequest{
+		Checks: []probe.NamedCheck{unknownStandard(stellartest.SACContract)},
+	})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, probe.ErrInvalidBatch)
+	assert.Contains(t, err.Error(), "unknown standard")
+	assert.Zero(t, fake.NetworkRequests, "an invalid batch must not spend any RPC call")
+	assert.Zero(t, fake.HealthRequests, "an invalid batch must not spend any RPC call")
+	assert.Empty(t, fake.SimulateRequests, "an invalid batch must not spend any RPC call")
+	assert.Empty(t, fake.EntryRequests, "an invalid batch must not spend any RPC call")
+	assert.Empty(t, fake.EventsRequests, "an invalid batch must not spend any RPC call")
+}
+
+func unknownStandard(contract string) probe.NamedCheck {
+	c := named("bad-standard", contract, "")
+	c.Standard = "not-a-real-standard"
+	return c
 }
 
 func TestGetLedgerEntriesEdgeCases(t *testing.T) {
@@ -377,4 +406,21 @@ func TestCheckBatchPerCheckTimeoutBoundsAnUninterruptibleCall(t *testing.T) {
 	require.Len(t, result.Items, 1)
 	assert.Nil(t, result.Items[0].Result)
 	assert.Contains(t, result.Items[0].Error, "timed out after 50ms")
+}
+
+func TestBatchResultJSONRoundTrip(t *testing.T) {
+	t.Parallel()
+	original := probe.BatchResult{
+		OK: true,
+		Items: []probe.BatchItem{
+			{Name: "test-item", ContractID: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"},
+		},
+	}
+
+	data, err := json.Marshal(original)
+	require.NoError(t, err)
+
+	var restored probe.BatchResult
+	require.NoError(t, json.Unmarshal(data, &restored))
+	assert.Equal(t, original, restored)
 }

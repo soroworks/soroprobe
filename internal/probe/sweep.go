@@ -85,7 +85,7 @@ func (p *Prober) Sweep(ctx context.Context, req SweepRequest) (*SweepResult, err
 		workers = DefaultSweepConcurrency
 	}
 
-	out := &SweepResult{ContractID: req.ContractID, Function: req.Function, Rows: make([]SweepRow, len(req.Samples))}
+	out := &SweepResult{ContractID: req.ContractID, Function: req.Function}
 	limits, err := p.txLimits(ctx)
 	if err != nil {
 		out.Note = "network limits unavailable, so samples are only judged by whether they succeed: " + err.Error()
@@ -97,6 +97,15 @@ func (p *Prober) Sweep(ctx context.Context, req SweepRequest) (*SweepResult, err
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
+	rows := make([]SweepRow, len(req.Samples))
+	finished := make([]bool, len(req.Samples))
+	recordErr := func(err error) {
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+		}
+		mu.Unlock()
+	}
 	for i, sample := range req.Samples {
 		label := sample.Label
 		if label == "" {
@@ -108,11 +117,7 @@ func (p *Prober) Sweep(ctx context.Context, req SweepRequest) (*SweepResult, err
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = ctx.Err()
-				}
-				mu.Unlock()
+				recordErr(ctx.Err())
 				return
 			}
 			defer func() { <-sem }()
@@ -120,6 +125,12 @@ func (p *Prober) Sweep(ctx context.Context, req SweepRequest) (*SweepResult, err
 			row := SweepRow{Label: label, Args: args}
 			res, err := p.Simulate(ctx, SimulateRequest{ContractID: req.ContractID, Function: req.Function, Args: args})
 			if err != nil {
+				if ctx.Err() != nil {
+					// The context ended mid-sample, so this row is not
+					// finished and is left out of the partial result.
+					recordErr(ctx.Err())
+					return
+				}
 				// A sample that cannot even be built (a bad argument) is a
 				// row, not an abort: the rest of the sweep still means
 				// something.
@@ -130,18 +141,27 @@ func (p *Prober) Sweep(ctx context.Context, req SweepRequest) (*SweepResult, err
 			}
 			judge(&row, out.Limits)
 			mu.Lock()
-			out.Rows[i] = row
+			rows[i] = row
+			finished[i] = true
 			mu.Unlock()
 		}(i, label, sample.Args)
 	}
 	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
+
+	out.Rows = make([]SweepRow, 0, len(req.Samples))
+	for i, row := range rows {
+		if finished[i] {
+			out.Rows = append(out.Rows, row)
+		}
 	}
 	for _, row := range out.Rows {
 		if row.WithinLimits != nil && *row.WithinLimits {
 			out.LargestWithinLimits = row.Label
 		}
+	}
+	if firstErr != nil {
+		out.Note = fmt.Sprintf("sweep canceled after %d of %d samples: %v", len(out.Rows), len(req.Samples), firstErr)
+		return out, firstErr
 	}
 	if out.Limits == nil && out.Note == "" {
 		out.Note = "the network reported no resource limits"

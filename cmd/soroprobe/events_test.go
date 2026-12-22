@@ -19,9 +19,11 @@ func TestEventsCommand(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Contains(t, out, "contract "+stellartest.SACContract)
+		assert.Contains(t, out, "TIME")
 		assert.Contains(t, out, "LEDGER")
 		assert.Contains(t, out, "TOPICS")
 		assert.Contains(t, out, "DATA")
+		assert.Contains(t, out, "2026-10-23 14:15:30 UTC")
 		assert.Contains(t, out, "voted")
 		assert.Contains(t, out, "transfer")
 	})
@@ -55,4 +57,23 @@ func TestEventsCommand(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(out), &res))
 		assert.Len(t, res.Events, 1)
 	})
+
+	t.Run("reject start ledger with cursor", func(t *testing.T) {
+		_, err := runWithFake(t, fake, "events", stellartest.SACContract, "--start-ledger", "1000", "--cursor", "abc")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--start-ledger")
+		assert.Contains(t, err.Error(), "--cursor")
+	})
+}
+
+func TestEventsCommandRejectsStartLedgerOutsideRetention(t *testing.T) {
+	fake := stellartest.NewFake(t)
+	fake.OldestLedger = 1000
+
+	_, err := runWithFake(t, fake, "events", stellartest.SACContract, "--start-ledger", "500")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "retention window")
+	assert.Contains(t, err.Error(), "500")
+	assert.Contains(t, err.Error(), "1000")
+	assert.Empty(t, fake.EventsRequests)
 }

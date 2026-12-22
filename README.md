@@ -1260,6 +1260,27 @@ soroprobe serve --addr 0.0.0.0:8080      # or HTTP_ADDR=0.0.0.0:8080
 The Docker image sets `HTTP_ADDR=:8080` itself, since loopback inside a
 container would reach nothing.
 
+**Plain HTTP beyond loopback is logged as a warning at startup.** Without
+`--tls-cert`/`--tls-key`, requests and responses cross the network
+unencrypted, and with `API_TOKEN` set so does the bearer token, which anyone
+on the path can capture and replay. `serve` still starts, because a
+TLS-terminating proxy or a private network in front of it is a legitimate
+setup it cannot see, but it says so:
+
+```
+level=WARN msg="serving plaintext HTTP on a non-loopback address; the API_TOKEN bearer token is sent in the clear and can be captured and replayed" addr=0.0.0.0:8080 fix="set --tls-cert and --tls-key (HTTP_TLS_CERT, HTTP_TLS_KEY), terminate TLS in a proxy in front, or bind 127.0.0.1"
+```
+
+An empty or unspecified host (`:8080`, `0.0.0.0`, `[::]`) and any hostname
+other than `localhost` count as non-loopback.
+
+**Connection limits.** A request may run for the request timeout (60s); the
+server times out headers after 10s, a request body after 30s, writing the
+response 5s after the request timeout, and idle keep-alive connections after
+120s, so a slow or stalled client cannot hold a connection open. On shutdown
+(SIGINT/SIGTERM) in-flight requests get the request timeout plus 10s to
+finish, so a check that is allowed to run is not cut off by a restart.
+
 Set `CORS_ORIGINS` to a comma-separated list of exact browser origins, such as
 `https://dashboard.example,https://admin.example`, to enable CORS. Unset means
 no CORS headers. Preflight requests are answered only for listed origins.
@@ -1374,7 +1395,21 @@ many ledgers, exactly as `inspect --estimate-extend` does.
 
 ### `GET /v1/check/{contract}`
 
-Query parameters: `fn`, `arg` (repeatable), `key` (repeatable), `durability`, `max_instructions`, `max_fee` (stroops), `max_write_bytes`.
+Query parameters: `fn`, `arg` (repeatable), `expect`, `standard`, `key` (repeatable), `durability`, `max_instructions`, `max_fee` (stroops), `max_write_bytes`, plus the options `check` and `POST /v1/checks` accept:
+
+| Parameter | CLI flag | Meaning |
+|---|---|---|
+| `headroom` | `--headroom` | With `fn`, warn when the call uses more than this percentage of a network limit (greater than 0, at most 100; default 80). |
+| `rent_payer` | `--rent-payer` | Account (`G…`) that pays to extend entries; adds the `rent_payer` check. |
+| `extend_ledgers` | `--extend-ledgers` | Ledgers to price that extension for (default 518400). Requires `rent_payer`. |
+| `upgradeability` | `--upgradeability` | `true` adds the best-effort `upgradeability:*` checks. |
+
+A malformed value is a **400** that names the parameter, never a check that
+silently ran without it:
+
+```bash
+curl -s "localhost:8080/v1/check/CDLZ…?fn=decimals&headroom=50&rent_payer=G…&upgradeability=true" | jq '.checks[] | {name, outcome}'
+```
 
 ### `POST /v1/checks`
 

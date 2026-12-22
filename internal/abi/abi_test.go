@@ -430,3 +430,69 @@ func TestJSONRoundTripCase(t *testing.T) {
 		assert.Equal(t, case_.Payload[i], case2.Payload[i])
 	}
 }
+
+func TestInterfaceEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		iface abi.Interface
+		query string
+	}{
+		{"empty name", abi.Interface{Functions: []abi.Function{{Name: "ping"}}}, ""},
+		{"unknown function", abi.Interface{Functions: []abi.Function{{Name: "ping"}}}, "nonexistent"},
+		{"nil functions", abi.Interface{}, "ping"},
+		{"empty functions", abi.Interface{Functions: []abi.Function{}}, "ping"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := tt.iface.Lookup(tt.query)
+			require.ErrorIs(t, err, abi.ErrNoSuchFunction)
+		})
+	}
+}
+
+func TestAnnotateEdgeCases(t *testing.T) {
+	t.Parallel()
+	reg := scval.NewRegistry()
+
+	tests := []struct {
+		name    string
+		fn      abi.Function
+		args    []string
+		wantErr bool
+		wantRes []string
+	}{
+		{
+			name:    "empty inputs and args",
+			fn:      abi.Function{Name: "empty", Inputs: []abi.Param{}},
+			args:    []string{},
+			wantRes: []string{},
+		},
+		{
+			name:    "u32 boundary value",
+			fn:      abi.Function{Name: "b", Inputs: []abi.Param{{Name: "val", Type: scalar("u32", "u32")}}},
+			args:    []string{"4294967295"},
+			wantRes: []string{"u32:4294967295"},
+		},
+		{
+			name:    "malformed collection json",
+			fn:      abi.Function{Name: "c", Inputs: []abi.Param{{Name: "vec", Type: vecOf(scalar("u32", "u32"))}}},
+			args:    []string{"[1, "},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := abi.Annotate(&tt.fn, tt.args, reg.HasType)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantRes, got)
+		})
+	}
+}

@@ -261,12 +261,28 @@ func TestStatusSeverityOrdering(t *testing.T) {
 func TestStatusOK(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, health.StatusHealthy.OK())
-	assert.True(t, health.StatusUnknown.OK())
-	assert.False(t, health.StatusWarning.OK())
-	assert.False(t, health.StatusCritical.OK())
-	assert.False(t, health.StatusExpired.OK())
-	assert.False(t, health.StatusMissing.OK())
+	// Happy path and edge cases (invalid / unknown status values).
+	tests := []struct {
+		name   string
+		status health.Status
+		want   bool
+	}{
+		{"healthy is ok", health.StatusHealthy, true},
+		{"unknown is ok", health.StatusUnknown, true},
+		{"warning is not ok", health.StatusWarning, false},
+		{"critical is not ok", health.StatusCritical, false},
+		{"expired is not ok", health.StatusExpired, false},
+		{"missing is not ok", health.StatusMissing, false},
+		{"invalid status is not ok", health.Status("INVALID"), false},
+		{"empty status is not ok", health.Status(""), false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.status.OK())
+		})
+	}
 }
 
 func TestWorst(t *testing.T) {

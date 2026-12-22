@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -45,9 +46,6 @@ the RPC endpoint's retention window, the retention window is explained.`,
 				Cursor:      cursor,
 			})
 			if err != nil {
-				if startLedger > 0 && strings.Contains(strings.ToLower(err.Error()), "startledger") {
-					return fmt.Errorf("%w (start ledger %d is outside RPC retention window)", err, startLedger)
-				}
 				return err
 			}
 
@@ -82,8 +80,8 @@ func renderEvents(w io.Writer, res *probe.EventsResult) error {
 		return bw.err
 	}
 
-	bw.printf("\n%-10s %-12s %-25s %s\n",
-		s.bold("LEDGER"), s.bold("ID"), s.bold("TOPICS"), s.bold("DATA"))
+	bw.printf("\n%-23s %-10s %-12s %-25s %s\n",
+		s.bold("TIME"), s.bold("LEDGER"), s.bold("ID"), s.bold("TOPICS"), s.bold("DATA"))
 
 	for _, ev := range res.Events {
 		var topicStrs []string
@@ -93,8 +91,8 @@ func renderEvents(w io.Writer, res *probe.EventsResult) error {
 		topicsDisplay := strings.Join(topicStrs, " ")
 		dataDisplay := formatValue(ev.Data)
 
-		bw.printf("%-10d %-12s %-25s %s\n",
-			ev.Ledger, ev.ID, topicsDisplay, dataDisplay)
+		bw.printf("%-23s %-10d %-12s %-25s %s\n",
+			formatEventTime(ev.LedgerClosedAt), ev.Ledger, ev.ID, topicsDisplay, dataDisplay)
 	}
 
 	if res.Cursor != "" {
@@ -102,6 +100,17 @@ func renderEvents(w io.Writer, res *probe.EventsResult) error {
 	}
 
 	return bw.err
+}
+
+func formatEventTime(raw string) string {
+	if raw == "" {
+		return "-"
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return raw
+	}
+	return t.UTC().Format("2006-01-02 15:04:05 UTC")
 }
 
 func formatValue(v any) string {

@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -44,10 +45,21 @@ type EventsOptions struct {
 	Cursor      string
 }
 
+// ErrEventsOptionsConflict reports that both a start ledger and a cursor were
+// given. Stellar RPC accepts only one of them.
+var ErrEventsOptionsConflict = errors.New("--start-ledger (start_ledger) and --cursor (cursor) cannot be used together")
+
+// ErrStartLedgerOutOfRetention reports a start ledger older than the RPC's
+// oldest retained ledger.
+var ErrStartLedgerOutOfRetention = errors.New("start ledger is outside the RPC retention window")
+
 // Events retrieves recent events for a contract, newest first, with topics and value decoded via Codec.
 func (p *Prober) Events(ctx context.Context, contractID string, opts EventsOptions) (*EventsResult, error) {
 	if _, err := stellar.ParseContractID(contractID); err != nil {
 		return nil, fmt.Errorf("invalid contract id: %w", err)
+	}
+	if opts.Cursor != "" && opts.StartLedger > 0 {
+		return nil, ErrEventsOptionsConflict
 	}
 
 	filter := protocol.EventFilter{
@@ -85,6 +97,12 @@ func (p *Prober) Events(ctx context.Context, contractID string, opts EventsOptio
 			Cursor: &cur,
 		}
 	} else if opts.StartLedger > 0 {
+		// Compare against the retention window from getHealth rather than
+		// matching words in an RPC error, whose wording can change.
+		if healthResp, err := p.client.GetHealth(ctx); err == nil && healthResp.OldestLedger > 0 && opts.StartLedger < healthResp.OldestLedger {
+			return nil, fmt.Errorf("%w: start ledger %d is before the oldest ledger %d (latest %d)",
+				ErrStartLedgerOutOfRetention, opts.StartLedger, healthResp.OldestLedger, healthResp.LatestLedger)
+		}
 		req.StartLedger = opts.StartLedger
 	} else {
 		// Determine start ledger based on RPC health or latest ledger retention window

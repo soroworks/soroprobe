@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/stellar/go-stellar-sdk/strkey"
 
 	"github.com/soroworks/soroprobe/internal/abi"
 	"github.com/soroworks/soroprobe/internal/wasm"
@@ -118,6 +119,9 @@ func loadWasm(cmd *cobra.Command, opts *options, target string) ([]byte, string,
 			return nil, "", fmt.Errorf("read wasm: %w", err)
 		}
 		return code, target, nil
+	}
+	if !strkey.IsValidContractAddress(target) && strings.ContainsAny(target, `/\`) {
+		return nil, "", fmt.Errorf("wasm file %q not found", target)
 	}
 	p, cleanup, err := opts.prober()
 	if err != nil {

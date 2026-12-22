@@ -101,3 +101,14 @@ func TestSweepCommandWithArgsFile(t *testing.T) {
 	_, err = runWithFake(t, stellartest.NewFake(t), "sweep", stellartest.SACContract, "decimals")
 	require.ErrorContains(t, err, "--args-file")
 }
+
+func TestSweepCommandRejectsArgsFileWithSizes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "samples.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[["u32:1"]]`), 0o600))
+
+	_, err := runWithFake(t, stellartest.NewFake(t), "sweep", stellartest.SACContract, "decimals",
+		"--args-file", path, "--sizes", "1..3")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--args-file")
+	assert.Contains(t, err.Error(), "--sizes")
+}

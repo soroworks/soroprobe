@@ -112,3 +112,39 @@ func sortedKeys(m map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+// TestOpenAPIDocumentsEveryCheckQueryParameter pins the query parameters GET
+// /v1/check documents to the ones the handler reads, so an option added to
+// one side and not the other fails here. Each option with a validated value
+// is also shown to be read: a malformed value is a 400 that names it.
+func TestOpenAPIDocumentsEveryCheckQueryParameter(t *testing.T) {
+	doc := fetchSpec(t)
+	op := doc["paths"].(map[string]any)["/v1/check/{contract}"].(map[string]any)["get"].(map[string]any)
+	var documented []string
+	for _, p := range op["parameters"].([]any) {
+		param := p.(map[string]any)
+		if param["in"] == "query" {
+			documented = append(documented, param["name"].(string))
+		}
+	}
+	sort.Strings(documented)
+	assert.Equal(t, []string{
+		"arg", "durability", "expect", "extend_ledgers", "fn", "headroom", "key",
+		"max_fee", "max_instructions", "max_write_bytes", "rent_payer", "standard", "upgradeability",
+	}, documented)
+
+	for _, name := range []string{"durability", "extend_ledgers", "headroom", "max_fee", "max_instructions", "max_write_bytes", "rent_payer", "standard", "upgradeability"} {
+		query := name + "=%25bad"
+		if name == "extend_ledgers" {
+			query = "rent_payer=" + stellartest.SourceAccount + "&" + query
+		}
+		var body struct {
+			Error string `json:"error"`
+		}
+		rec := do(t, newServer(t, stellartest.NewFake(t)), http.MethodGet, "/v1/check/"+stellartest.SACContract+"?"+query, "", &body)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, name)
+		if name != "standard" && name != "durability" {
+			assert.True(t, strings.Contains(body.Error, name), "%s: error %q does not name the parameter", name, body.Error)
+		}
+	}
+}

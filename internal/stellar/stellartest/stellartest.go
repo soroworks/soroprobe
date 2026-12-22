@@ -113,6 +113,8 @@ type Fake struct {
 	Entries map[string]protocol.LedgerEntryResult
 	// LatestLedger is reported by every response.
 	LatestLedger uint32
+	// OldestLedger is reported by getHealth. Zero leaves it unset.
+	OldestLedger uint32
 	// Simulations maps a contract function name to the response to return.
 	Simulations map[string]protocol.SimulateTransactionResponse
 	// SimulateErr, EntriesErr and LedgerErr inject transport failures.
@@ -344,7 +346,7 @@ func (f *Fake) GetHealth(context.Context) (protocol.GetHealthResponse, error) {
 	if status == "" {
 		status = "healthy"
 	}
-	return protocol.GetHealthResponse{Status: status, LatestLedger: f.LatestLedger}, nil
+	return protocol.GetHealthResponse{Status: status, LatestLedger: f.LatestLedger, OldestLedger: f.OldestLedger}, nil
 }
 
 // GetEvents implements stellar.Client.

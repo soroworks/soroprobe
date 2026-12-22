@@ -313,6 +313,80 @@
                 "temp"
               ]
             }
+          },
+          {
+            "name": "max_instructions",
+            "in": "query",
+            "required": false,
+            "description": "With fn, fail the check when the call uses more CPU instructions than this",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          {
+            "name": "max_fee",
+            "in": "query",
+            "required": false,
+            "description": "With fn, fail the check when the call's resource fee exceeds this many stroops",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "max_write_bytes",
+            "in": "query",
+            "required": false,
+            "description": "With fn, fail the check when the call writes more bytes than this",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          {
+            "name": "headroom",
+            "in": "query",
+            "required": false,
+            "description": "With fn, warn when the call uses more than this percentage of a network limit. Defaults to 80.",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "rent_payer",
+            "in": "query",
+            "required": false,
+            "description": "Account (G...) that pays to extend entries. Adds a rent_payer check comparing its spendable balance with the cost of extending every entry that is running low.",
+            "schema": {
+              "type": "string",
+              "pattern": "^G[A-Z2-7]{55}$"
+            }
+          },
+          {
+            "name": "extend_ledgers",
+            "in": "query",
+            "required": false,
+            "description": "Ledgers to price the rent_payer extension for. Requires rent_payer. Defaults to 518400.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            }
+          },
+          {
+            "name": "upgradeability",
+            "in": "query",
+            "required": false,
+            "description": "Add a best-effort report on whether the contract can be upgraded: upgrade-like functions, their admin and the code entry's last-modified ledger",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -436,7 +510,7 @@
             "name": "start_ledger",
             "in": "query",
             "required": false,
-            "description": "First ledger to include in the query window",
+            "description": "First ledger to include in the query window (mutually exclusive with cursor)",
             "schema": {
               "type": "integer",
               "minimum": 1
@@ -446,7 +520,7 @@
             "name": "cursor",
             "in": "query",
             "required": false,
-            "description": "Pagination cursor from a previous response",
+            "description": "Pagination cursor from a previous response (mutually exclusive with start_ledger)",
             "schema": {
               "type": "string"
             }

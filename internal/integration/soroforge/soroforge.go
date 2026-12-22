@@ -90,16 +90,20 @@ type Options struct {
 	HTTP *http.Client
 	// Timeout bounds each request when HTTP is nil. Zero means 30s.
 	Timeout time.Duration
+	// Version is the SoroProbe version sent in the User-Agent header. Zero
+	// means "devel".
+	Version string
 	// PageSize is the page size to request. Zero means DefaultPageSize.
 	PageSize int
 }
 
 // Client is the HTTP implementation of Source.
 type Client struct {
-	baseURL  string
-	token    string
-	http     *http.Client
-	pageSize int
+	baseURL   string
+	token     string
+	http      *http.Client
+	pageSize  int
+	userAgent string
 }
 
 var _ Source = (*Client)(nil)
@@ -128,11 +132,16 @@ func New(opts Options) (*Client, error) {
 	if pageSize <= 0 {
 		pageSize = DefaultPageSize
 	}
+	version := opts.Version
+	if version == "" {
+		version = "devel"
+	}
 	return &Client{
-		baseURL:  parsed.String(),
-		token:    opts.Token,
-		http:     client,
-		pageSize: pageSize,
+		baseURL:   parsed.String(),
+		token:     opts.Token,
+		http:      client,
+		pageSize:  pageSize,
+		userAgent: "soroprobe/" + version,
 	}, nil
 }
 
@@ -200,7 +209,15 @@ func (c *Client) Contracts(ctx context.Context, network string) ([]Contract, err
 	}
 }
 
-// fetch reads one page and maps its status onto a sentinel error.
+// maxRetries is the number of extra attempts after a rate-limited or
+// transient response.
+const maxRetries = 3
+
+// baseRetryDelay is the backoff before the first retry; it doubles each time.
+const baseRetryDelay = 500 * time.Millisecond
+
+// fetch reads one page and maps its status onto a sentinel error. Rate-limited
+// and transient responses are retried a few times with backoff.
 func (c *Client) fetch(ctx context.Context, network string, offset int) (page, error) {
 	endpoint := c.baseURL + "/v1/contracts?limit=" + strconv.Itoa(c.pageSize) +
 		"&offset=" + strconv.Itoa(offset)
@@ -208,51 +225,111 @@ func (c *Client) fetch(ctx context.Context, network string, offset int) (page, e
 		endpoint += "&network=" + url.QueryEscape(network)
 	}
 
+	for attempt := 0; ; attempt++ {
+		body, retryAfter, err := c.fetchOnce(ctx, endpoint)
+		if err == nil {
+			return body, nil
+		}
+		if attempt >= maxRetries || !isRetryable(err) {
+			return body, err
+		}
+		delay := time.Duration(1<<attempt) * baseRetryDelay
+		if retryAfter > 0 {
+			delay = retryAfter
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return body, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// isRetryable reports whether err came from a rate-limited or 5xx response.
+func isRetryable(err error) bool {
+	return errors.Is(err, ErrRateLimited) || errors.Is(err, errTransient)
+}
+
+// errTransient marks a 5xx response that is worth retrying.
+var errTransient = errors.New("soroforge: transient server error")
+
+// fetchOnce performs one request. retryAfter is the wait the server asked
+// for, or zero when it gave none.
+func (c *Client) fetchOnce(ctx context.Context, endpoint string) (page, time.Duration, error) {
 	var body page
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return body, err
+		return body, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("User-Agent", c.userAgent)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return body, fmt.Errorf("soroforge: %w", err)
+		return body, 0, fmt.Errorf("soroforge: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // the body has been read; a close error is not actionable here.
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return body, fmt.Errorf("soroforge: reading response: %w", err)
+		return body, 0, fmt.Errorf("soroforge: reading response: %w", err)
 	}
 
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return body, fmt.Errorf("%w: %s (check that SOROFORGE_API_TOKEN or --soroforge-token holds a current token)",
+		return body, 0, fmt.Errorf("%w: %s (check that SOROFORGE_API_TOKEN or --soroforge-token holds a current token)",
 			ErrUnauthorized, apiError(raw, resp.Status))
 	case http.StatusForbidden:
-		return body, fmt.Errorf("%w: %s (the token needs the read scope)", ErrForbidden, apiError(raw, resp.Status))
+		return body, 0, fmt.Errorf("%w: %s (the token needs the read scope)", ErrForbidden, apiError(raw, resp.Status))
 	case http.StatusBadRequest:
-		return body, fmt.Errorf("%w: %s", ErrInvalidRequest, apiError(raw, resp.Status))
+		return body, 0, fmt.Errorf("%w: %s", ErrInvalidRequest, apiError(raw, resp.Status))
 	case http.StatusTooManyRequests:
 		message := apiError(raw, resp.Status)
-		if retry := resp.Header.Get("Retry-After"); retry != "" {
-			message += " (retry after " + retry + ")"
+		retryHeader := resp.Header.Get("Retry-After")
+		if retryHeader != "" {
+			message += " (retry after " + retryHeader + ")"
 		}
-		return body, fmt.Errorf("%w: %s", ErrRateLimited, message)
+		return body, parseRetryAfter(retryHeader), fmt.Errorf("%w: %s", ErrRateLimited, message)
 	default:
-		return body, fmt.Errorf("soroforge: %s: %s", resp.Status, apiError(raw, resp.Status))
+		if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
+			return body, parseRetryAfter(resp.Header.Get("Retry-After")),
+				fmt.Errorf("%w: soroforge: %s: %s", errTransient, resp.Status, apiError(raw, resp.Status))
+		}
+		return body, 0, fmt.Errorf("soroforge: %s: %s", resp.Status, apiError(raw, resp.Status))
 	}
 
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return body, fmt.Errorf("soroforge: decoding response: %w", err)
+		return body, 0, fmt.Errorf("soroforge: decoding response: %w", err)
 	}
 	if body.Contracts == nil {
 		body.Contracts = []Contract{}
 	}
-	return body, nil
+	return body, 0, nil
+}
+
+// parseRetryAfter reads a Retry-After header in either the delta-seconds or
+// HTTP-date form. It returns zero for an absent or unusable value.
+func parseRetryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(value); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if when, err := http.ParseTime(value); err == nil {
+		if delay := time.Until(when); delay > 0 {
+			return delay
+		}
+	}
+	return 0
 }
 
 // apiError extracts SoroForge's {"error": "..."} body, falling back to the HTTP

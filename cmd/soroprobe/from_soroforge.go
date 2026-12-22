@@ -28,6 +28,7 @@ func runFromSoroForge(cmd *cobra.Command, opts *options, rawURL, token, network 
 	client, err := soroforge.New(soroforge.Options{
 		URL:     rawURL,
 		Token:   token,
+		Version: resolveVersion(),
 		Timeout: opts.cfg.Timeout,
 	})
 	if err != nil {

@@ -100,7 +100,10 @@ func renderTrace(bw *bufWriter, s styler, frames []*probe.TraceFrame, depth int)
 		pad := strings.Repeat("  ", depth+1)
 		args := make([]string, len(f.Args))
 		for i, a := range f.Args {
-			text, _ := json.Marshal(a)
+			text, err := json.Marshal(a)
+			if err != nil {
+				text = []byte(fmt.Sprintf("%v", a))
+			}
 			if i < len(f.ArgNames) {
 				args[i] = f.ArgNames[i] + ": " + string(text)
 			} else {
@@ -113,7 +116,10 @@ func renderTrace(bw *bufWriter, s styler, frames []*probe.TraceFrame, depth int)
 		case f.Error != "":
 			bw.printf("%s  %s %s\n", pad, s.red("error"), f.Error)
 		case f.Returned:
-			text, _ := json.Marshal(f.Return)
+			text, err := json.Marshal(f.Return)
+			if err != nil {
+				text = []byte(fmt.Sprintf("%v", f.Return))
+			}
 			bw.printf("%s  %s %s\n", pad, s.dim("->"), text)
 		}
 	}
@@ -158,13 +164,19 @@ in the order given, that succeeds within them. Nothing is submitted.`,
 			res, err := p.Sweep(cmd.Context(), probe.SweepRequest{
 				ContractID: args[0], Function: args[1], Samples: samples, Concurrency: concurrency,
 			})
-			if err != nil {
-				return err
+			// A canceled sweep still returns its finished rows so the operator
+			// keeps the work already done. Render them before returning the
+			// cancellation error.
+			if res != nil {
+				if opts.jsonOut {
+					if renderErr := writeJSON(cmd.OutOrStdout(), res); renderErr != nil {
+						return renderErr
+					}
+				} else if renderErr := renderSweep(cmd.OutOrStdout(), res); renderErr != nil {
+					return renderErr
+				}
 			}
-			if opts.jsonOut {
-				return writeJSON(cmd.OutOrStdout(), res)
-			}
-			return renderSweep(cmd.OutOrStdout(), res)
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&argsFile, "args-file", "", `JSON file of argument samples ("-" for stdin)`)
@@ -178,6 +190,8 @@ func sweepSamples(cmd *cobra.Command, argsFile string, templates []string, sizes
 	switch {
 	case argsFile != "" && len(templates) > 0:
 		return nil, fmt.Errorf("give --args-file or --template, not both")
+	case argsFile != "" && sizes != "":
+		return nil, fmt.Errorf("give --args-file or --sizes, not both")
 	case argsFile != "":
 		var raw []byte
 		var err error

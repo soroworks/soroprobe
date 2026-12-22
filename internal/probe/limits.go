@@ -87,7 +87,7 @@ func (c *limitsCache) get() *NetworkLimits {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.limits != nil && c.clock().Sub(c.fetched) < limitsCacheTTL {
-		return c.limits
+		return cloneNetworkLimits(c.limits)
 	}
 	return nil
 }
@@ -98,7 +98,20 @@ func (c *limitsCache) put(l *NetworkLimits) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.limits, c.fetched = l, c.clock()
+	c.limits, c.fetched = cloneNetworkLimits(l), c.clock()
+}
+
+// cloneNetworkLimits copies the limits and its slices so a caller that edits
+// the result cannot change what is cached.
+func cloneNetworkLimits(l *NetworkLimits) *NetworkLimits {
+	if l == nil {
+		return nil
+	}
+	out := *l
+	out.Limits = append([]Limit(nil), l.Limits...)
+	out.Missing = append([]string(nil), l.Missing...)
+	out.Unrecognized = append([]string(nil), l.Unrecognized...)
+	return &out
 }
 
 func (c *limitsCache) clock() time.Time {
@@ -156,7 +169,7 @@ func (p *Prober) Limits(ctx context.Context) (*NetworkLimits, error) {
 		return scopeRank[out.Limits[i].Scope] < scopeRank[out.Limits[j].Scope]
 	})
 	p.limits.put(out)
-	return out, nil
+	return cloneNetworkLimits(out), nil
 }
 
 var scopeRank = map[string]int{"transaction": 0, "entry": 1, "ledger": 2}

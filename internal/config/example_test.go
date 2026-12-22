@@ -23,3 +23,14 @@ func ExampleParseLogFormat() {
 	// " JSON " -> json
 	// error: unknown log format "yaml" (want text or json)
 }
+
+// ExampleDefault shows the default runtime configuration values, including
+// the testnet RPC endpoint and default timeout.
+func ExampleDefault() {
+	cfg := config.Default()
+	fmt.Println(cfg.RPCURL)
+	fmt.Println(cfg.Timeout)
+	// Output:
+	// https://soroban-testnet.stellar.org
+	// 30s
+}

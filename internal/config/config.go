@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -406,6 +407,9 @@ func applyFileWithProfile(cfg *Config, path string, required bool, profileName s
 			}
 			return fmt.Errorf("unknown profile %q in %s (defined profiles: %s)", profileName, path, strings.Join(names, ", "))
 		}
+		if pfc.Profiles != nil {
+			return fmt.Errorf("profile %q in %s cannot define nested profiles", profileName, path)
+		}
 		if err := applyValues(cfg, path, pfc); err != nil {
 			return err
 		}
@@ -419,11 +423,11 @@ func applyFileWithProfile(cfg *Config, path string, required bool, profileName s
 // them from each profile instead.
 func applyEnvWith(cfg *Config, networkEnv bool) error {
 	if networkEnv {
-		setString(&cfg.RPCURL, lookup(EnvRPCURL))
-		setString(&cfg.NetworkPassphrase, lookup(EnvNetworkPassphrase))
+		setString(&cfg.RPCURL, lookupString(EnvRPCURL))
+		setString(&cfg.NetworkPassphrase, lookupString(EnvNetworkPassphrase))
 	}
-	setString(&cfg.SourceAccount, lookup(EnvSourceAccount))
-	setString(&cfg.HTTPAddr, lookup(EnvHTTPAddr))
+	setString(&cfg.SourceAccount, lookupString(EnvSourceAccount))
+	setString(&cfg.HTTPAddr, lookupString(EnvHTTPAddr))
 	if err := setUint32FromEnv(&cfg.HTTPRateLimitPerMinute, EnvHTTPRateLimitPerMinute); err != nil {
 		return err
 	}
@@ -437,9 +441,9 @@ func applyEnvWith(cfg *Config, networkEnv bool) error {
 		}
 		cfg.HTTPTrustForwardedFor = trusted
 	}
-	setString(&cfg.HTTPTLSCert, lookup(EnvHTTPTLSCert))
-	setString(&cfg.HTTPTLSKey, lookup(EnvHTTPTLSKey))
-	if origins := lookup(EnvCORSOrigins); origins != nil {
+	setString(&cfg.HTTPTLSCert, lookupString(EnvHTTPTLSCert))
+	setString(&cfg.HTTPTLSKey, lookupString(EnvHTTPTLSKey))
+	if origins := lookupString(EnvCORSOrigins); origins != nil {
 		cfg.CORSOrigins = nil
 		for _, origin := range strings.Split(*origins, ",") {
 			if origin = strings.TrimSpace(origin); origin != "" {
@@ -447,12 +451,12 @@ func applyEnvWith(cfg *Config, networkEnv bool) error {
 			}
 		}
 	}
-	setString(&cfg.LogLevel, lookup(EnvLogLevel))
-	setString(&cfg.LogFormat, lookup(EnvLogFormat))
-	setString(&cfg.SoroVaultURL, lookup(EnvSoroVaultURL))
-	setString(&cfg.ABIFile, lookup(EnvABIFile))
-	setString(&cfg.APIToken, lookup(EnvAPIToken))
-	setString(&cfg.SoroForgeToken, lookup(EnvSoroForgeToken))
+	setString(&cfg.LogLevel, lookupString(EnvLogLevel))
+	setString(&cfg.LogFormat, lookupString(EnvLogFormat))
+	setString(&cfg.SoroVaultURL, lookupString(EnvSoroVaultURL))
+	setString(&cfg.ABIFile, lookupString(EnvABIFile))
+	setString(&cfg.APIToken, lookupString(EnvAPIToken))
+	setString(&cfg.SoroForgeToken, lookupString(EnvSoroForgeToken))
 
 	if v := lookup(EnvTimeout); v != nil {
 		d, err := time.ParseDuration(*v)
@@ -582,6 +586,16 @@ func lookup(key string) *string {
 	return &v
 }
 
+// lookupString returns the variable's value when it is set, including when it
+// is empty, so an empty string setting can clear a value from the file.
+func lookupString(key string) *string {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return nil
+	}
+	return &v
+}
+
 func setString(dst *string, src *string) {
 	if src != nil {
 		*dst = *src
@@ -614,6 +628,12 @@ func (c Config) Validate() error {
 	if c.Retries < 0 {
 		return fmt.Errorf("retries cannot be negative, got %d", c.Retries)
 	}
+	if c.BaseFee <= 0 {
+		return fmt.Errorf("base fee must be positive, got %d", c.BaseFee)
+	}
+	if c.BaseFee < DefaultBaseFee {
+		return fmt.Errorf("base fee must be at least %d stroops, got %d", DefaultBaseFee, c.BaseFee)
+	}
 	if c.CriticalLedgers > c.WarnLedgers {
 		return fmt.Errorf("critical threshold (%d) must not exceed warning threshold (%d)",
 			c.CriticalLedgers, c.WarnLedgers)
@@ -644,6 +664,36 @@ func (c Config) Validate() error {
 	}
 	if c.SoroVaultURL != "" && c.ABIFile != "" {
 		return errors.New("giving both --abi-file and --sorovault-url is an error")
+	}
+	for _, origin := range c.CORSOrigins {
+		if err := validateCORSOrigin(origin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCORSOrigin requires origin to be exactly scheme://host[:port],
+// with no path, query, fragment or trailing slash: a browser's Origin header
+// never carries any of those, so an allow-list entry that does can never
+// match and silently disables the check instead of failing loudly.
+func validateCORSOrigin(origin string) error {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return fmt.Errorf("cors origin %q is not a valid URL: %w", origin, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("cors origin %q must start with http:// or https://", origin)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("cors origin %q must include a host", origin)
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return fmt.Errorf("cors origin %q must be scheme://host with no path, query, fragment or credentials", origin)
+	}
+	rebuilt := u.Scheme + "://" + u.Host
+	if rebuilt != origin {
+		return fmt.Errorf("cors origin %q must be exactly %q", origin, rebuilt)
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package probe_test
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
@@ -310,6 +312,61 @@ func TestSweepWithoutLimits(t *testing.T) {
 
 	_, err = newProber(t, stellartest.NewFake(t), health.Thresholds{}).Sweep(context.Background(), probe.SweepRequest{})
 	require.Error(t, err)
+}
+
+// cancelingSimClient blocks the Nth simulation until the context ends, so a
+// test can cancel a sweep after some samples have finished.
+type cancelingSimClient struct {
+	*stellartest.Fake
+	calls   atomic.Int32
+	blockAt int32
+	blocked chan struct{}
+	once    sync.Once
+}
+
+func (c *cancelingSimClient) SimulateTransaction(ctx context.Context, req protocol.SimulateTransactionRequest) (protocol.SimulateTransactionResponse, error) {
+	if c.calls.Add(1) >= c.blockAt {
+		c.once.Do(func() { close(c.blocked) })
+		<-ctx.Done()
+		return protocol.SimulateTransactionResponse{}, ctx.Err()
+	}
+	return c.Fake.SimulateTransaction(ctx, req)
+}
+
+func TestSweepReturnsFinishedRowsWhenCanceled(t *testing.T) {
+	client := &cancelingSimClient{Fake: stellartest.NewFake(t), blockAt: 2, blocked: make(chan struct{})}
+	p, err := probe.New(probe.Options{
+		Client:        client,
+		SourceAccount: stellartest.SourceAccount,
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	var res *probe.SweepResult
+	go func() {
+		var sweepErr error
+		res, sweepErr = p.Sweep(ctx, probe.SweepRequest{
+			ContractID:  stellartest.SACContract,
+			Function:    "decimals",
+			Samples:     []probe.SweepSample{{}, {}, {}},
+			Concurrency: 1,
+		})
+		done <- sweepErr
+	}()
+
+	<-client.blocked
+	cancel()
+	err = <-done
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 1, "only finished rows belong in the partial result")
+	assert.Contains(t, []string{"1", "2", "3"}, res.Rows[0].Label)
+	assert.Contains(t, res.Note, "canceled")
+	assert.Contains(t, res.Note, "1 of 3")
 }
 
 func TestExpandTemplateAndParseSizes(t *testing.T) {
