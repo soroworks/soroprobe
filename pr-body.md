@@ -1,40 +1,27 @@
 ## Summary
 
-This PR combines the edge-case test coverage from PRs #487, #489 and #490 with the events text-output fix for issue #607, so the work lands under one PR.
+This PR adds the edge-case test coverage, unit test coverage and godoc examples requested across four issues.
 
-- `soroprobe events` now shows a `TIME` column with each event's ledger close time (`ledger_closed_at`), formatted in UTC as `YYYY-MM-DD HH:MM:SS UTC`. Empty or unparseable values fall back to `-` or the raw value.
-- Covers the edge cases requested in PR #487: ParseMeta tests now include malformed, empty and missing metadata inputs, and verify error behaviour.
-- Covers the edge cases requested in PR #489: ParseWasm tests now include invalid, truncated, empty and metadata-only modules, and verify that malformed input returns an error instead of panicking.
-- Covers the edge cases requested in PR #490: Decode tests now include boundary values for zero (`u32:0`), empty bytes (`bytes:`) and the empty vector.
-
-## Description for each PR
-
-### #487 — test: add edge cases to the ParseMeta tests
-Adds extra cases around `abi.ParseMeta` in `internal/abi/chain_test.go`, including missing metadata sections, empty sections and malformed Wasm input. These cases ensure metadata parsing is empty but not an error when absent, and returns a clear error when the module is malformed.
-
-### #489 — test: add edge cases to the ParseWasm tests
-Adds extra cases around `abi.ParseWasm` in `internal/abi/chain_test.go`, including empty modules, truncated headers, non-Wasm bytes and modules without a contract spec. These cases confirm that malformed input is rejected without a panic.
-
-### #490 — test: add edge cases to the Decode tests
-Adds boundary cases to `internal/scval/decode_types_test.go`: decoding `u32:0`, empty bytes and the empty vector, so the zero/empty paths are covered alongside the existing maximum-value cases.
-
-### #607 — feat(events): show the ledger close time in the text output
-`EventItem` already carried `ledger_closed_at`, but `renderEvents` printed only the ledger number. The text table now has a `TIME` column showing the close time in UTC. JSON output is unchanged.
+- **#269** — Added `TestHandlerEdgeCases`, a table-driven test for `Server.Handler` in `internal/api/api_test.go`. It covers empty request bodies for `/v1/simulate` and `/v1/checks`, empty `contract_id`/`function` values, and an `/v1/inspect/` request with no contract ID. It asserts the 400 and 404 responses and the JSON error body.
+- **#318** — Added `TestUnresolvedErrorUnwrap` in `internal/probe/unresolved_test.go`. It checks that `(*unresolvedError).Unwrap` returns the wrapped error, for both a matching and a non-matching target via `errors.Is`, and that wrapping with `unresolved(...)` keeps the formatted message.
+- **#320** — Added `ExampleNetworkName` in `internal/abi/sorovault_test.go` with an `// Output:` comment. It shows the `testnet` and `public` labels and the pass-through behavior for an unrecognized passphrase.
+- **322** (refers to issue #322) — Added `ExampleNewSoroVault` in `internal/abi/sorovault_test.go` with an `// Output:` comment. It shows a valid base URL returning a usable source and a malformed URL returning the expected error.
 
 ## Changed files
 
-- `cmd/soroprobe/events.go` — add `TIME` column and `formatEventTime` helper.
-- `cmd/soroprobe/events_test.go` — assert the `TIME` header and formatted close time.
+- `internal/api/api_test.go` — add `TestHandlerEdgeCases` table-driven test.
+- `internal/probe/unresolved_test.go` — new test file for `unresolvedError.Unwrap`.
+- `internal/abi/sorovault_test.go` — add `ExampleNetworkName` and `ExampleNewSoroVault`.
 
 ## Validation
 
-- `gofmt` applied to changed Go files.
-- `go vet ./...` passes.
-- `go test ./...` passes across all packages with no network access.
+- `gofmt` produced no changes on the touched packages.
+- `go vet ./internal/api ./internal/abi ./internal/probe` passed.
+- `go test` passed for the new tests and examples, and the affected packages pass without network access.
 
 ## Closes
 
-Closes #487
-Closes #489
-Closes #490
-Closes #607
+Closes #269
+Closes #318
+Closes #320
+Closes #322

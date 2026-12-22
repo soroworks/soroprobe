@@ -275,6 +275,37 @@ func TestSimulateEndpointRejectsABaselineForAnotherCall(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+func TestHandlerEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	h := newServer(t, stellartest.NewFake(t))
+
+	tests := []struct {
+		name   string
+		method string
+		target string
+		body   string
+		want   int
+	}{
+		{"empty simulate body", http.MethodPost, "/v1/simulate", "", http.StatusBadRequest},
+		{"empty checks body", http.MethodPost, "/v1/checks", "", http.StatusBadRequest},
+		{"simulate with empty contract and function", http.MethodPost, "/v1/simulate", `{"contract_id":"","function":""}`, http.StatusBadRequest},
+		{"inspect without a contract id", http.MethodGet, "/v1/inspect/", "", http.StatusNotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := do(t, h, tt.method, tt.target, tt.body, nil)
+			assert.Equal(t, tt.want, rec.Code, "body was: %s", rec.Body.String())
+			if tt.want != http.StatusNotFound {
+				assert.Contains(t, rec.Body.String(), "error")
+			}
+		})
+	}
+}
+
 func TestSimulateEndpointBadRequests(t *testing.T) {
 	t.Parallel()
 

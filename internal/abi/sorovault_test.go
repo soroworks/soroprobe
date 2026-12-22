@@ -2,6 +2,7 @@ package abi_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,33 @@ import (
 
 	"github.com/soroworks/soroprobe/internal/abi"
 )
+
+// ExampleNetworkName maps the standard Stellar network passphrases onto the
+// labels SoroVault uses, and passes anything else through unchanged.
+func ExampleNetworkName() {
+	fmt.Println(abi.NetworkName("Test SDF Network ; September 2015"))
+	fmt.Println(abi.NetworkName("Public Global Stellar Network ; September 2015"))
+	fmt.Println(abi.NetworkName("custom passphrase"))
+	// Output:
+	// testnet
+	// public
+	// custom passphrase
+}
+
+// ExampleNewSoroVault builds a Source backed by a SoroVault instance. A
+// malformed base URL is rejected; a valid one returns a usable source.
+func ExampleNewSoroVault() {
+	vault, err := abi.NewSoroVault("http://localhost:8080/", nil, 5*time.Second)
+	fmt.Println(err)
+	fmt.Println(vault != nil)
+
+	_, err = abi.NewSoroVault("ftp://example.com", nil, 0)
+	fmt.Println(err)
+	// Output:
+	// <nil>
+	// true
+	// sorovault url "ftp://example.com" must be an absolute http:// or https:// URL
+}
 
 func TestSoroVault_RegisteredWasmHash(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
