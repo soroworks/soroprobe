@@ -26,6 +26,7 @@ import (
 // unhealthy, so that main can exit 1 rather than 2.
 type checkFailedError struct{ msg string }
 
+// Error returns the message describing why the check failed.
 func (e *checkFailedError) Error() string { return e.msg }
 
 func main() {

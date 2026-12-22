@@ -190,6 +190,61 @@ func TestRPCClientGetLatestLedger(t *testing.T) {
 	assert.EqualValues(t, 27, resp.ProtocolVersion)
 }
 
+func TestRPCClientGetLedgers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		result  map[string]any
+		want    protocol.GetLedgersResponse
+		wantErr bool
+	}{
+		{
+			name: "success",
+			result: map[string]any{
+				"latestLedger": 1234,
+				"ledgers": []map[string]any{
+					{"sequence": 1232, "ledgerCloseTime": "1710000000"},
+					{"sequence": 1233, "ledgerCloseTime": "1710000005"},
+				},
+			},
+			want: protocol.GetLedgersResponse{
+				LatestLedger: 1234,
+				Ledgers: []protocol.LedgerInfo{
+					{Sequence: 1232, LedgerCloseTime: 1710000000},
+					{Sequence: 1233, LedgerCloseTime: 1710000005},
+				},
+			},
+		},
+		{
+			name:    "malformed ledgers",
+			result:  map[string]any{"ledgers": "not-an-array"},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client, stub := newStubClient(t, map[string]any{"getLedgers": tt.result})
+			resp, err := client.GetLedgers(context.Background(), protocol.GetLedgersRequest{
+				StartLedger: 1232,
+			})
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "getLedgers")
+				assert.Equal(t, protocol.GetLedgersResponse{}, resp)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, resp)
+			assert.Equal(t, []string{"getLedgers"}, stub.methods)
+		})
+	}
+}
+
 func TestRPCClientGetLatestLedgerEdgeCases(t *testing.T) {
 	t.Parallel()
 
