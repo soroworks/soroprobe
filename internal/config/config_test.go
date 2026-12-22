@@ -624,6 +624,24 @@ func TestValidate(t *testing.T) {
 			c.SoroVaultURL = "http://localhost:8080"
 			c.ABIFile = "abi.json"
 		}, "giving both --abi-file and --sorovault-url is an error"},
+		{"cors origin without scheme", func(c *config.Config) {
+			c.CORSOrigins = []string{"example.com"}
+		}, "must start with http:// or https://"},
+		{"cors origin with trailing slash", func(c *config.Config) {
+			c.CORSOrigins = []string{"https://example.com/"}
+		}, "must be scheme://host"},
+		{"cors origin with a path", func(c *config.Config) {
+			c.CORSOrigins = []string{"https://example.com/app"}
+		}, "must be scheme://host"},
+		{"cors origin with a query string", func(c *config.Config) {
+			c.CORSOrigins = []string{"https://example.com?x=1"}
+		}, "must be scheme://host"},
+		{"cors origin with credentials", func(c *config.Config) {
+			c.CORSOrigins = []string{"https://user:pass@example.com"}
+		}, "must be scheme://host"},
+		{"cors origin not a URL at all", func(c *config.Config) {
+			c.CORSOrigins = []string{"   "}
+		}, "must start with http:// or https://"},
 	}
 
 	for _, tt := range tests {
@@ -645,6 +663,12 @@ func TestValidateAcceptsALongEnoughAPIToken(t *testing.T) {
 
 	cfg.APIToken = ""
 	assert.NoError(t, cfg.Validate(), "no token configured keeps the API open, which is valid")
+}
+
+func TestValidateAcceptsWellFormedCORSOrigins(t *testing.T) {
+	cfg := config.Default()
+	cfg.CORSOrigins = []string{"https://dashboard.example", "http://localhost:3000"}
+	assert.NoError(t, cfg.Validate())
 }
 
 func TestValidateAllowsEqualThresholds(t *testing.T) {

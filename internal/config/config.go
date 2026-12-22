@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -644,6 +645,36 @@ func (c Config) Validate() error {
 	}
 	if c.SoroVaultURL != "" && c.ABIFile != "" {
 		return errors.New("giving both --abi-file and --sorovault-url is an error")
+	}
+	for _, origin := range c.CORSOrigins {
+		if err := validateCORSOrigin(origin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCORSOrigin requires origin to be exactly scheme://host[:port],
+// with no path, query, fragment or trailing slash: a browser's Origin header
+// never carries any of those, so an allow-list entry that does can never
+// match and silently disables the check instead of failing loudly.
+func validateCORSOrigin(origin string) error {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return fmt.Errorf("cors origin %q is not a valid URL: %w", origin, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("cors origin %q must start with http:// or https://", origin)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("cors origin %q must include a host", origin)
+	}
+	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return fmt.Errorf("cors origin %q must be scheme://host with no path, query, fragment or credentials", origin)
+	}
+	rebuilt := u.Scheme + "://" + u.Host
+	if rebuilt != origin {
+		return fmt.Errorf("cors origin %q must be exactly %q", origin, rebuilt)
 	}
 	return nil
 }

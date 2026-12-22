@@ -187,6 +187,9 @@ func cors(origins []string) func(http.Handler) http.Handler {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+			if ok {
+				w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
+			}
 			next.ServeHTTP(w, r)
 		})
 	}
