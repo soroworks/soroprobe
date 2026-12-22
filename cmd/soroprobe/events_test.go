@@ -19,9 +19,11 @@ func TestEventsCommand(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Contains(t, out, "contract "+stellartest.SACContract)
+		assert.Contains(t, out, "TIME")
 		assert.Contains(t, out, "LEDGER")
 		assert.Contains(t, out, "TOPICS")
 		assert.Contains(t, out, "DATA")
+		assert.Contains(t, out, "2026-10-23 14:15:30 UTC")
 		assert.Contains(t, out, "voted")
 		assert.Contains(t, out, "transfer")
 	})
