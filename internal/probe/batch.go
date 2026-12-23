@@ -462,6 +462,14 @@ func validateBatch(req BatchRequest) error {
 		return fmt.Errorf("%w: %d checks exceeds the limit of %d", ErrInvalidBatch, len(req.Checks), MaxBatchChecks)
 	}
 
+	for i := range req.Checks {
+		// Normalize the "temp" alias the CLI and single-check API accept,
+		// so a batch request using it validates the same way they do.
+		if req.Checks[i].DataDurability == "temp" {
+			req.Checks[i].DataDurability = health.DurabilityTemporary
+		}
+	}
+
 	for i, c := range req.Checks {
 		if c.ContractID == "" {
 			return fmt.Errorf("%w: check %d has no contract_id", ErrInvalidBatch, i)

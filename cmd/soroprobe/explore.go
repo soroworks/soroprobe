@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,14 +14,24 @@ import (
 )
 
 // readSimulationReport reads a saved `simulate --json` report.
+//
+// Unknown top-level fields are rejected and contract_id/function are
+// required, so a saved inspect or check report (which decodes into
+// SimulateResult with every field empty) is caught here instead of silently
+// producing an empty diff.
 func readSimulationReport(path string) (*probe.SimulateResult, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // the operator names the report to read; reading it is the feature.
 	if err != nil {
 		return nil, err
 	}
 	var r probe.SimulateResult
-	if err := json.Unmarshal(raw, &r); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
 		return nil, fmt.Errorf("%s is not a simulate --json report: %w", path, err)
+	}
+	if r.ContractID == "" || r.Function == "" {
+		return nil, fmt.Errorf("%s is not a simulate --json report: missing contract_id or function", path)
 	}
 	return &r, nil
 }

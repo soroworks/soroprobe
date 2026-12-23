@@ -195,7 +195,7 @@ func TestDurabilityArchivableEdgeCases(t *testing.T) {
 			name:       "temporary durability is not archivable",
 			durability: health.DurabilityTemporary,
 			want:       false,
-			wantExpiry: "deleted permanently and not restorable (gone permanently)",
+			wantExpiry: "deleted permanently and not restorable",
 		},
 		{
 			name:       "unknown or arbitrary durability defaults to archivable (non-temporary)",

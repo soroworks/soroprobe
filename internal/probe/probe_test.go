@@ -518,17 +518,17 @@ func TestInspectDataKeysWithRealFixtures(t *testing.T) {
 		assert.Equal(t, health.StatusMissing, entry.Status)
 		assert.Equal(t, health.StatusMissing, result.Status)
 		// For an expired or missing temporary entry, the durability consequence is permanent loss.
-		assert.Contains(t, entry.Durability.OnExpiry(), "gone permanently")
+		assert.Contains(t, entry.Durability.OnExpiry(), "deleted permanently and not restorable")
 		assert.False(t, entry.Durability.Archivable())
 	})
 
 	t.Run("expired temporary data entry consequence", func(t *testing.T) {
 		t.Parallel()
 
-		// An expired temporary entry on ledger explicitly describes that it is gone permanently.
+		// An expired temporary entry on ledger explicitly describes that it is permanently gone.
 		expiredTTL := health.Evaluate(func(u uint32) *uint32 { return &u }(100), 200, health.DurabilityTemporary, health.DefaultThresholds)
 		assert.Equal(t, health.StatusExpired, expiredTTL.Status)
-		assert.Contains(t, expiredTTL.Describe(), "gone permanently")
+		assert.Contains(t, expiredTTL.Describe(), "deleted permanently and not restorable")
 	})
 }
 

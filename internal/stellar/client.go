@@ -121,6 +121,10 @@ func (c *RPCClient) withTimeout(ctx context.Context) (context.Context, context.C
 	return context.WithTimeout(ctx, c.timeout)
 }
 
+// maxBackoff caps the exponential retry delay so a large --retries cannot
+// produce an overflowing or unreasonably long sleep.
+const maxBackoff = 10 * time.Second
+
 var httpStatusRegex = regexp.MustCompile(`unexpected HTTP status (\d{3})`)
 
 // isTransient reports whether an RPC error is transient and safe to retry.
@@ -155,14 +159,31 @@ func isTransient(err error) bool {
 	return false
 }
 
+// backoffDelay computes the exponential backoff with jitter for a retry
+// attempt (1-indexed): baseDelay * 2^(attempt-1) + random jitter in
+// [0, baseDelay), capped at maxBackoff so a large attempt or baseDelay can't
+// overflow time.Duration or produce an unreasonably long sleep.
+func backoffDelay(baseDelay time.Duration, attempt int) time.Duration {
+	backoff := maxBackoff
+	if shift := attempt - 1; shift >= 0 && shift < 32 {
+		backoff = baseDelay * (1 << shift)
+	}
+	if backoff > maxBackoff || backoff <= 0 {
+		backoff = maxBackoff
+	}
+	jitter := time.Duration(rand.Int63n(int64(baseDelay))) //nolint:gosec // jitter doesn't need crypto rand
+	sleepDur := backoff + jitter
+	if sleepDur > maxBackoff {
+		sleepDur = maxBackoff
+	}
+	return sleepDur
+}
+
 func (c *RPCClient) retry(ctx context.Context, method string, fn func(reqCtx context.Context) error) error {
 	var err error
 	for attempt := 0; attempt <= c.retries; attempt++ {
 		if attempt > 0 {
-			// Exponential backoff with jitter: baseDelay * 2^(attempt-1) + random jitter
-			backoff := c.baseDelay * (1 << (attempt - 1))
-			jitter := time.Duration(rand.Int63n(int64(c.baseDelay))) //nolint:gosec // jitter doesn't need crypto rand
-			sleepDur := backoff + jitter
+			sleepDur := backoffDelay(c.baseDelay, attempt)
 
 			c.log.Debug("retrying transient rpc failure", "method", method, "attempt", attempt, "max_retries", c.retries, "delay", sleepDur, "err", err)
 

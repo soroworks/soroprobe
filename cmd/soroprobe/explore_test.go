@@ -54,6 +54,31 @@ func TestDiffCommandComparesSavedReports(t *testing.T) {
 	require.ErrorContains(t, err, "not a simulate --json report")
 }
 
+// TestDiffCommandRejectsNonSimulateReports guards against #602: an inspect
+// or check report unmarshals into SimulateResult with every field empty, so
+// diff used to silently report "same footprint and cost" instead of erroring.
+func TestDiffCommandRejectsNonSimulateReports(t *testing.T) {
+	fake := stellartest.NewFake(t)
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.json")
+	report := filepath.Join(dir, "inspect.json")
+	_, err := runWithFake(t, fake, "simulate", "--report", a, stellartest.SACContract, "decimals")
+	require.NoError(t, err)
+
+	// A report with none of SimulateResult's required fields (contract_id,
+	// function), shaped like an inspect or check report instead.
+	require.NoError(t, os.WriteFile(report, []byte(`{"status":"healthy","checks":[]}`), 0o600))
+	_, err = runWithFake(t, fake, "diff", a, report)
+	require.ErrorContains(t, err, "not a simulate --json report")
+
+	// A report with an unknown top-level field, as an inspect/check report
+	// would have, is also rejected even if contract_id/function happen to
+	// be present.
+	require.NoError(t, os.WriteFile(report, []byte(`{"contract_id":"x","function":"f","status":"healthy"}`), 0o600))
+	_, err = runWithFake(t, fake, "diff", a, report)
+	require.ErrorContains(t, err, "not a simulate --json report")
+}
+
 func TestSimulateEnvelopeFlag(t *testing.T) {
 	addr, err := stellar.ParseContractID(stellartest.SACContract)
 	require.NoError(t, err)

@@ -149,7 +149,7 @@ func TestCheckBatchRejectsMalformedBatches(t *testing.T) {
 	}
 
 	durability := named("x", stellartest.SACContract, "")
-	durability.DataDurability = "temp"
+	durability.DataDurability = "bad-durability"
 
 	badTimeout := named("t", stellartest.SACContract, "")
 	badTimeout.Timeout = "soon"
@@ -172,6 +172,24 @@ func TestCheckBatchRejectsMalformedBatches(t *testing.T) {
 		_, err := p.CheckBatch(context.Background(), req)
 		assert.ErrorIs(t, err, probe.ErrInvalidBatch, name)
 	}
+}
+
+// TestCheckBatchAcceptsTempDurabilityAlias guards against the CLI and
+// single-check API accepting "temp" as a data_durability value while
+// validateBatch rejected it in a batch request (#553).
+func TestCheckBatchAcceptsTempDurabilityAlias(t *testing.T) {
+	t.Parallel()
+	p := newProber(t, stellartest.NewFake(t), health.DefaultThresholds)
+
+	check := named("x", stellartest.SACContract, "decimals")
+	check.DataDurability = "temp"
+
+	result, err := p.CheckBatch(context.Background(), probe.BatchRequest{Checks: []probe.NamedCheck{check}})
+	require.NoError(t, err)
+	require.Len(t, result.Items, 1)
+	assert.Empty(t, result.Items[0].Error)
+	require.NotNil(t, result.Items[0].Result)
+	assert.True(t, result.Items[0].Result.OK)
 }
 
 // TestCheckBatchRejectsUnknownStandardBeforeAnyRPCCall guards against an
