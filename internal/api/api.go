@@ -475,10 +475,12 @@ func noStore(next http.Handler) http.Handler {
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		next.ServeHTTP(w, r)
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
 		s.log.Debug("request",
 			"method", r.Method,
 			"path", r.URL.Path,
+			"status", ww.Status(),
 			"took", time.Since(start),
 			"request_id", middleware.GetReqID(r.Context()),
 		)

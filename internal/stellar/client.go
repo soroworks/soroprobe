@@ -11,9 +11,11 @@ package stellar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -128,6 +130,17 @@ func isTransient(err error) bool {
 	if err == nil {
 		return false
 	}
+
+	// A per-attempt timeout — either http.Client.Timeout firing
+	// ("Client.Timeout exceeded while awaiting headers") or our own
+	// per-request context deadline ("context deadline exceeded") — surfaces
+	// as a net.Error whose Timeout() reports true. A slow but otherwise
+	// healthy RPC endpoint deserves a retry, not an immediate failure.
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+
 	msg := err.Error()
 
 	// Check HTTP status code

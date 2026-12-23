@@ -629,6 +629,13 @@ func (s *headroomStep) Run(_ context.Context, _ CheckRequest, _ *InspectResult, 
 	if u.Warning != "" {
 		return []Check{{Name: "headroom", Outcome: OutcomeWarn, Detail: u.Warning}}, nil
 	}
+	if len(u.Resources) == 0 {
+		return []Check{{
+			Name:    "headroom",
+			Outcome: OutcomeSkip,
+			Detail:  "the network reported limits but none matched a measured resource",
+		}}, nil
+	}
 	highest := u.Resources[0]
 	for _, r := range u.Resources[1:] {
 		if r.Percent > highest.Percent {

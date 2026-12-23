@@ -350,7 +350,7 @@ func applyValues(cfg *Config, path string, fc *fileConfig) error {
 		cfg.CriticalLedgers = *fc.CriticalLedgers
 	}
 	if fc.ThresholdOverrides != nil {
-		cfg.ThresholdOverrides = *fc.ThresholdOverrides
+		mergeThresholdOverrides(&cfg.ThresholdOverrides, fc.ThresholdOverrides)
 	}
 	if fc.BaseFee != nil {
 		cfg.BaseFee = *fc.BaseFee
@@ -373,6 +373,36 @@ func applyValues(cfg *Config, path string, fc *fileConfig) error {
 		cfg.InspectCacheTTL = d
 	}
 	return nil
+}
+
+// mergeThresholdOverrides copies the per-kind overrides src sets onto dst,
+// leaving a kind dst already has untouched when src does not mention it.
+// Without this, applying a profile that sets only "data" would assign the
+// whole ThresholdOverrides struct and erase the file's "instance" and "code"
+// values instead of layering on top of them.
+func mergeThresholdOverrides(dst *health.ThresholdOverrides, src *health.ThresholdOverrides) {
+	dst.Instance = mergeThresholdOverride(dst.Instance, src.Instance)
+	dst.Code = mergeThresholdOverride(dst.Code, src.Code)
+	dst.Data = mergeThresholdOverride(dst.Data, src.Data)
+}
+
+// mergeThresholdOverride merges src onto dst field by field, so that setting
+// only Warn (or only Critical) in a profile does not clear the other.
+func mergeThresholdOverride(dst, src *health.ThresholdOverride) *health.ThresholdOverride {
+	if src == nil {
+		return dst
+	}
+	merged := health.ThresholdOverride{}
+	if dst != nil {
+		merged = *dst
+	}
+	if src.Warn != nil {
+		merged.Warn = src.Warn
+	}
+	if src.Critical != nil {
+		merged.Critical = src.Critical
+	}
+	return &merged
 }
 
 func applyFileWithProfile(cfg *Config, path string, required bool, profileName string) error {

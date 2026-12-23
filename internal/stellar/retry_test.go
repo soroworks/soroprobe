@@ -143,6 +143,50 @@ func TestRPCClientRetryTransientFailures(t *testing.T) {
 		assert.EqualValues(t, 1, atomic.LoadInt32(&attempts))
 	})
 
+	t.Run("a per-attempt client timeout is treated as transient and retried", func(t *testing.T) {
+		t.Parallel()
+		var attempts int32
+		block := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			att := atomic.AddInt32(&attempts, 1)
+			if att == 1 {
+				// The first attempt hangs past the client's per-attempt
+				// timeout, producing a "Client.Timeout exceeded" / "context
+				// deadline exceeded" error that isTransient must retry.
+				<-block
+				return
+			}
+			var req struct {
+				ID any `json:"id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  map[string]any{"status": "healthy"},
+			})
+		}))
+		defer func() {
+			close(block)
+			srv.Close()
+		}()
+
+		client, err := stellar.New(stellar.Options{
+			URL:       srv.URL,
+			Timeout:   50 * time.Millisecond,
+			Retries:   2,
+			BaseDelay: 5 * time.Millisecond,
+		})
+		require.NoError(t, err)
+		defer func() { _ = client.Close() }()
+
+		resp, err := client.GetHealth(context.Background())
+		require.NoError(t, err, "a slow but healthy endpoint must be retried, not failed")
+		assert.Equal(t, "healthy", resp.Status)
+		assert.GreaterOrEqual(t, atomic.LoadInt32(&attempts), int32(2))
+	})
+
 	t.Run("respects context cancellation during retry backoff", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

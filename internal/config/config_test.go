@@ -425,6 +425,63 @@ profiles:
 	})
 }
 
+func TestProfileThresholdOverridesMergeInsteadOfReplace(t *testing.T) {
+	// A profile that sets only "data" must not erase the file's "instance"
+	// and "code" overrides: applyValues used to assign the whole
+	// ThresholdOverrides struct, so the profile's partial value replaced the
+	// file's complete one instead of layering on top of it.
+	configContent := `{
+		"thresholds": {
+			"instance": {"warn": 1000, "critical": 100},
+			"code": {"warn": 2000, "critical": 200}
+		},
+		"profiles": {
+			"strict": {
+				"thresholds": {
+					"data": {"warn": 3000, "critical": 300}
+				}
+			},
+			"relaxed": {
+				"thresholds": {
+					"instance": {"warn": 9000}
+				}
+			}
+		}
+	}`
+
+	t.Run("profile setting only data keeps the file's instance and code", func(t *testing.T) {
+		path := writeConfigFile(t, "soroprobe.json", configContent)
+		cfg, err := config.LoadWithProfile(path, "strict")
+		require.NoError(t, err)
+
+		require.NotNil(t, cfg.ThresholdOverrides.Instance)
+		assert.EqualValues(t, 1000, *cfg.ThresholdOverrides.Instance.Warn)
+		assert.EqualValues(t, 100, *cfg.ThresholdOverrides.Instance.Critical)
+
+		require.NotNil(t, cfg.ThresholdOverrides.Code)
+		assert.EqualValues(t, 2000, *cfg.ThresholdOverrides.Code.Warn)
+		assert.EqualValues(t, 200, *cfg.ThresholdOverrides.Code.Critical)
+
+		require.NotNil(t, cfg.ThresholdOverrides.Data)
+		assert.EqualValues(t, 3000, *cfg.ThresholdOverrides.Data.Warn)
+		assert.EqualValues(t, 300, *cfg.ThresholdOverrides.Data.Critical)
+	})
+
+	t.Run("profile setting only instance.warn keeps the file's instance.critical", func(t *testing.T) {
+		path := writeConfigFile(t, "soroprobe.json", configContent)
+		cfg, err := config.LoadWithProfile(path, "relaxed")
+		require.NoError(t, err)
+
+		require.NotNil(t, cfg.ThresholdOverrides.Instance)
+		assert.EqualValues(t, 9000, *cfg.ThresholdOverrides.Instance.Warn)
+		assert.EqualValues(t, 100, *cfg.ThresholdOverrides.Instance.Critical,
+			"the profile only set warn; critical must still come from the file")
+
+		require.NotNil(t, cfg.ThresholdOverrides.Code)
+		assert.EqualValues(t, 2000, *cfg.ThresholdOverrides.Code.Warn)
+	})
+}
+
 func TestLoadWithProfileEdgeCases(t *testing.T) {
 	// Table-driven edge cases: empty input, invalid input, and boundary values.
 	tests := []struct {
