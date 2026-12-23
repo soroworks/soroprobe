@@ -140,7 +140,7 @@ var errStop = errors.New("stop checking")
 // reads the inspect and simulation state Check gathered once, so it cannot add
 // an RPC call by itself. It is built per Prober because some steps, such as the
 // return-value assertion, need the prober's argument codec.
-func (p *Prober) checkSteps(wasmCheck *Check) []CheckStep {
+func (p *Prober) checkSteps(wasmCheck *Check, adminPosture *AdminPosture, adminPostureErr error) []CheckStep {
 	steps := []CheckStep{
 		&deployedStep{},
 		&instanceTTLStep{},
@@ -157,7 +157,7 @@ func (p *Prober) checkSteps(wasmCheck *Check) []CheckStep {
 		&expectStep{p: p},
 		&standardStep{p: p},
 		&adminStep{p: p},
-		&adminPostureStep{p: p},
+		&adminPostureStep{posture: adminPosture, err: adminPostureErr},
 		&upgradeabilityStep{p: p},
 		&rentPayerStep{p: p},
 		&envVersionStep{p: p},
@@ -281,13 +281,16 @@ func (p *Prober) Check(ctx context.Context, req CheckRequest) (*CheckResult, err
 		CloseTimeNote: inspect.CloseTimeNote,
 	}
 
+	var adminPosture *AdminPosture
+	var adminPostureErr error
 	if req.AdminFn != "" {
-		if posture, err := p.EvaluateAdminPosture(ctx, req.ContractID, req.AdminFn); err == nil {
-			result.AdminPosture = posture
+		adminPosture, adminPostureErr = p.EvaluateAdminPosture(ctx, req.ContractID, req.AdminFn)
+		if adminPostureErr == nil {
+			result.AdminPosture = adminPosture
 		}
 	}
 
-	for _, step := range p.checkSteps(lastWasmCheck) {
+	for _, step := range p.checkSteps(lastWasmCheck, adminPosture, adminPostureErr) {
 		checks, err := step.Run(ctx, req, inspect, sim)
 		result.Checks = append(result.Checks, checks...)
 		if err != nil {
@@ -524,37 +527,42 @@ func formatVal(v any) string {
 	return string(b)
 }
 
-// adminPostureStep reports the contract admin's security posture and key architecture.
-type adminPostureStep struct{ p *Prober }
+// adminPostureStep reports the contract admin's security posture and key
+// architecture. Check evaluates the posture once, before any step runs, and
+// hands the result (or error) here, so this step cannot add a second
+// EvaluateAdminPosture call for the one Check already made.
+type adminPostureStep struct {
+	posture *AdminPosture
+	err     error
+}
 
 func (s *adminPostureStep) Name() string { return "admin_posture" }
 
-func (s *adminPostureStep) Run(ctx context.Context, req CheckRequest, inspect *InspectResult, _ *SimulateResult) ([]Check, error) {
+func (s *adminPostureStep) Run(_ context.Context, req CheckRequest, _ *InspectResult, _ *SimulateResult) ([]Check, error) {
 	if req.AdminFn == "" {
 		return nil, nil
 	}
 
-	posture, err := s.p.EvaluateAdminPosture(ctx, req.ContractID, req.AdminFn)
-	if err != nil {
+	if s.err != nil {
 		return []Check{{
 			Name:    "admin_posture",
 			Outcome: OutcomeWarn,
-			Detail:  fmt.Sprintf("could not evaluate admin posture via %s: %v", req.AdminFn, err),
+			Detail:  fmt.Sprintf("could not evaluate admin posture via %s: %v", req.AdminFn, s.err),
 		}}, nil
 	}
 
-	if posture.SingleKeyRisk {
+	if s.posture.SingleKeyRisk {
 		return []Check{{
 			Name:    "admin_posture",
 			Outcome: OutcomeWarn,
-			Detail:  posture.Summary,
+			Detail:  s.posture.Summary,
 		}}, nil
 	}
 
 	return []Check{{
 		Name:    "admin_posture",
 		Outcome: OutcomePass,
-		Detail:  posture.Summary,
+		Detail:  s.posture.Summary,
 	}}, nil
 }
 

@@ -84,3 +84,40 @@ func TestCheck_AdminPostureStep_MultisigPasses(t *testing.T) {
 	chk := findCheck(res.Checks, "admin_posture")
 	assert.Nil(t, chk)
 }
+
+// TestCheck_EvaluatesAdminPostureOnce covers issue #555: Check computes the
+// admin posture once and adminPostureStep must reuse that result rather than
+// calling EvaluateAdminPosture (and so simulating the admin function) again.
+func TestCheck_EvaluatesAdminPostureOnce(t *testing.T) {
+	t.Parallel()
+
+	fake := stellartest.NewFake(t)
+	p, err := probe.New(probe.Options{
+		Client:        fake,
+		SourceAccount: stellartest.SourceAccount,
+		Thresholds:    health.DefaultThresholds,
+	})
+	require.NoError(t, err)
+
+	res, err := p.Check(context.Background(), probe.CheckRequest{
+		ContractID: stellartest.SACContract,
+		AdminFn:    "decimals",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res.AdminPosture)
+
+	// The "admin" step resolves the admin address independently (it also
+	// supports --admin-key, not just --admin-fn), so it simulates the admin
+	// function once on its own. Before the fix, "admin_posture" simulated it
+	// a second time via its own EvaluateAdminPosture call on top of Check's;
+	// after the fix it reuses Check's single result, so the admin function is
+	// simulated exactly twice in total — once per step that independently
+	// needs it — not three times.
+	calls := 0
+	for _, fn := range fake.Functions {
+		if fn == "decimals" {
+			calls++
+		}
+	}
+	assert.Equal(t, 2, calls, "admin function should be simulated once by the \"admin\" step and once (not twice) for \"admin_posture\"")
+}

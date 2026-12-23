@@ -65,6 +65,36 @@ func TestChainSourceDecodesRealWasmFixtureAndCachesByHash(t *testing.T) {
 	assert.Len(t, fake.EntryRequests, 3, "the decoded spec is cached by Wasm hash")
 }
 
+// TestNewChainSourceEdgeCases exercises NewChainSource with the malformed,
+// boundary, and empty contract IDs an interface built over a real client sees
+// in practice: none of these ever reach the network, since ParseContractID
+// rejects them before the first RPC call.
+func TestNewChainSourceEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		contractID string
+	}{
+		{"empty input", ""},
+		{"one character short of a valid strkey", strings.TrimSuffix(stellartest.WasmContract, "4")},
+		{"one character too long", stellartest.WasmContract + "A"},
+		{"wrong strkey version (an account, not a contract)", "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"},
+		{"not strkey at all", "not-a-contract"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			source := abi.NewChainSource(stellartest.NewFake(t))
+			_, err := source.Interface(context.Background(), "testnet", tt.contractID)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid contract id")
+		})
+	}
+}
+
 func TestChainSourceReportsNoWasmForSAC(t *testing.T) {
 	t.Parallel()
 

@@ -8,9 +8,9 @@ import (
 	"github.com/soroworks/soroprobe/internal/probe"
 )
 
-// annotationEnv is the variable GitHub Actions sets in every step. Its
-// presence — not its value — is what signals that workflow commands will be
-// understood, so `GITHUB_ACTIONS=false` still counts as inside Actions.
+// annotationEnv is the variable GitHub Actions sets to "true" in every step.
+// Only that value enables workflow commands: unset, empty and "false" all
+// mean the output is not being read as annotations.
 const annotationEnv = "GITHUB_ACTIONS"
 
 // escapeAnnotationData escapes a workflow-command message or property value.

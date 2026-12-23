@@ -162,7 +162,7 @@ func TestCheckBatchRejectsMalformedBatches(t *testing.T) {
 		"too many":         {Checks: tooMany},
 		"no contract":      {Checks: []probe.NamedCheck{named("x", "", "")}},
 		"duplicate names":  {Checks: []probe.NamedCheck{named("x", stellartest.SACContract, ""), named("x", stellartest.WasmContract, "")}},
-		"default dup name": {Checks: []probe.NamedCheck{named("", stellartest.SACContract, ""), named("", stellartest.SACContract, "decimals")}},
+		"default dup name": {Checks: []probe.NamedCheck{named(stellartest.SACContract, stellartest.WasmContract, ""), named("", stellartest.SACContract, "")}},
 		"bad durability":   {Checks: []probe.NamedCheck{durability}},
 		"bad timeout":      {Checks: []probe.NamedCheck{badTimeout}},
 		"negative timeout": {Checks: []probe.NamedCheck{negativeTimeout}},

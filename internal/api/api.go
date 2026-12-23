@@ -25,6 +25,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/soroworks/soroprobe/internal/config"
 	"github.com/soroworks/soroprobe/internal/probe"
@@ -60,6 +61,10 @@ type Server struct {
 	readyAt  time.Time
 	readyErr error
 	readySet bool
+	// readySingleflight collapses concurrent readiness probes that arrive
+	// while the cached result is stale into one RPC call, so a cache expiry
+	// does not turn every request in flight into its own RPC round trip.
+	readySingleflight singleflight.Group
 }
 
 // Options configures a Server.
@@ -74,8 +79,9 @@ type Options struct {
 	// CORSOrigins is the exact-origin allow-list. Empty disables CORS.
 	CORSOrigins []string
 	// APIToken, when non-empty, requires "Authorization: Bearer <token>" on
-	// every /v1 route. /healthz stays open, so a liveness probe needs no
-	// credential. Empty keeps the API unauthenticated, exactly as before.
+	// every /v1 route. /healthz, /readyz and /openapi.json stay open, so a
+	// probe needs no credential. Empty keeps the API unauthenticated, exactly
+	// as before.
 	// The token must meet config.MinAPITokenLength; Config.Validate enforces
 	// that at startup.
 	APIToken string
@@ -140,10 +146,27 @@ func New(opts Options) *Server {
 	r.Use(middleware.Timeout(opts.Timeout))
 	r.Use(nosniff)
 	r.Use(s.logRequests)
-	r.Use(s.rateLimit)
+	// CORS must wrap the rate limiter, not the other way around: a 429
+	// response still needs Access-Control-Allow-Origin, or a browser script
+	// sees an opaque network error instead of the rate-limit status it
+	// could otherwise act on.
 	if len(opts.CORSOrigins) > 0 {
 		r.Use(cors(opts.CORSOrigins))
 	}
+	r.Use(s.rateLimit)
+
+	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+		s.writeError(w, req, http.StatusNotFound, errors.New("route not found"))
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		// A custom 405 replaces chi's default handler, including its Allow header.
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			if r.Match(chi.NewRouteContext(), method, req.URL.EscapedPath()) {
+				w.Header().Add("Allow", method)
+			}
+		}
+		s.writeError(w, req, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+	})
 
 	// /healthz stays outside the authenticated /v1 subtree on purpose: a
 	// liveness probe should not need a credential to prove the process is up.
@@ -345,7 +368,7 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 		retryAfter := s.takeTokens(client, weight, time.Now())
 		if retryAfter > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-			writeError(w, http.StatusTooManyRequests, errors.New("rate limit exceeded"))
+			s.writeError(w, r, http.StatusTooManyRequests, errors.New("rate limit exceeded"))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -354,8 +377,16 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 
 func (s *Server) clientAddress(r *http.Request) string {
 	if s.trustForwardedFor {
-		if forwarded := strings.TrimSpace(strings.SplitN(r.Header.Get("X-Forwarded-For"), ",", 2)[0]); net.ParseIP(forwarded) != nil {
-			return forwarded
+		// The right-most entry is the one added by our own trusted proxy;
+		// anything to its left was supplied by the client and can be set
+		// to whatever an attacker likes, so trusting the left-most entry
+		// lets a client pick its own rate-limit bucket.
+		if raw := r.Header.Get("X-Forwarded-For"); raw != "" {
+			parts := strings.Split(raw, ",")
+			forwarded := strings.TrimSpace(parts[len(parts)-1])
+			if net.ParseIP(forwarded) != nil {
+				return forwarded
+			}
 		}
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
@@ -380,8 +411,20 @@ func (s *Server) takeTokens(client string, cost float64, now time.Time) int {
 	bucket.tokens = math.Min(bucket.capacity, bucket.tokens+now.Sub(bucket.updatedAt).Seconds()*s.ratePerSecond)
 	bucket.updatedAt = now
 	bucket.seenAt = now
+
+	// A batch already in debt from an earlier oversized request must wait for
+	// that debt to refill before anything else is served, oversized or not.
+	if bucket.tokens < 0 {
+		return int(math.Ceil((cost - bucket.tokens) / s.ratePerSecond))
+	}
+	// A single request can legitimately cost more than the configured burst
+	// (a large checks batch). Let it through on its own, going into debt,
+	// rather than raising capacity: that would permanently relax this
+	// client's burst limit for every later request, which is the bug this
+	// guards against.
 	if cost > bucket.capacity {
-		bucket.capacity = cost
+		bucket.tokens -= cost
+		return 0
 	}
 	if bucket.tokens < cost {
 		return int(math.Ceil((cost - bucket.tokens) / s.ratePerSecond))
@@ -453,6 +496,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeError(w http.ResponseWriter, status int, err error) {
+// writeError writes the error response and, for a 5xx status, logs the
+// failure with the request ID so an upstream failure leaves a trace.
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, status int, err error) {
+	if status >= http.StatusInternalServerError {
+		s.log.Error("request failed",
+			"status", status,
+			"method", r.Method,
+			"path", r.URL.Path,
+			"request_id", middleware.GetReqID(r.Context()),
+			"error", err,
+		)
+	}
 	writeJSON(w, status, errorResponse{Error: err.Error()})
 }

@@ -153,8 +153,8 @@ type Config struct {
 	InspectCacheTTL time.Duration `json:"inspect_cache_ttl"`
 
 	// APIToken, when set, requires "Authorization: Bearer <token>" on the
-	// HTTP API's /v1 routes; /healthz stays open so a probe needs no
-	// credential. Empty keeps the API unauthenticated. It is a secret, so it
+	// HTTP API's /v1 routes; /healthz, /readyz and /openapi.json stay open
+	// so a probe needs no credential. Empty keeps the API unauthenticated. It is a secret, so it
 	// is deliberately absent from the config file and the environment is the
 	// place to set it (or the --api-token flag).
 	APIToken string `json:"-"`
@@ -212,6 +212,7 @@ type fileConfig struct {
 	HTTPTrustForwardedFor  *bool                      `json:"http_trust_forwarded_for" yaml:"http_trust_forwarded_for"`
 	HTTPTLSCert            *string                    `json:"http_tls_cert" yaml:"http_tls_cert"`
 	HTTPTLSKey             *string                    `json:"http_tls_key" yaml:"http_tls_key"`
+	CORSOrigins            *[]string                  `json:"cors_origins" yaml:"cors_origins"`
 	Profiles               map[string]*fileConfig     `json:"profiles" yaml:"profiles"`
 	// APIToken is accepted so that a file carrying the key still loads, and
 	// is never applied: the token is a secret and comes from API_TOKEN only.
@@ -335,6 +336,9 @@ func applyValues(cfg *Config, path string, fc *fileConfig) error {
 	}
 	setString(&cfg.HTTPTLSCert, fc.HTTPTLSCert)
 	setString(&cfg.HTTPTLSKey, fc.HTTPTLSKey)
+	if fc.CORSOrigins != nil {
+		cfg.CORSOrigins = *fc.CORSOrigins
+	}
 	setString(&cfg.LogLevel, fc.LogLevel)
 	setString(&cfg.LogFormat, fc.LogFormat)
 	setString(&cfg.SoroVaultURL, fc.SoroVaultURL)

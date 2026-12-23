@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -53,14 +55,37 @@ func runFromSoroForge(cmd *cobra.Command, opts *options, rawURL, token, network 
 		if name == "" {
 			name = contract.ContractID
 		}
+		expected := contract.WASMHash
+		if !isWASMHash(expected) {
+			// SoroForge records stellar_asset, not a hex hash, for a Stellar
+			// Asset Contract (it has no uploaded bytecode to hash). Sending that
+			// through as an expected hash would make every tracked asset
+			// contract fail or error; leaving it empty lets the wasm_hash step
+			// skip the comparison instead.
+			expected = ""
+		}
 		req.Checks = append(req.Checks, probe.NamedCheck{
 			Name: name,
 			CheckRequest: probe.CheckRequest{
 				ContractID:       contract.ContractID,
-				ExpectedWASMHash: contract.WASMHash,
+				ExpectedWASMHash: expected,
 			},
 		})
 	}
 	applyDefaultTimeout(&req, checkTimeout)
 	return runCheckBatch(cmd, opts, req, report, quiet, format)
+}
+
+// isWASMHash reports whether hash is a 32-byte hex code hash, allowing an
+// optional 0x/0X prefix. SoroForge's current_wasm_hash field holds this for a
+// contract with uploaded bytecode, but the literal string "stellar_asset" for
+// a Stellar Asset Contract, which has none.
+func isWASMHash(hash string) bool {
+	value := strings.TrimSpace(hash)
+	value = strings.TrimPrefix(strings.TrimPrefix(value, "0x"), "0X")
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }

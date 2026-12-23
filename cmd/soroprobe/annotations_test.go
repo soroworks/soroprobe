@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/soroworks/soroprobe/internal/probe"
 )
@@ -140,4 +142,56 @@ func TestFirstFailingPrefersAFailureOverAWarning(t *testing.T) {
 	// annotation rather than silently emitting none.
 	empty := &probe.CheckResult{OK: false}
 	assert.Equal(t, "check", firstFailing(empty).Name)
+}
+
+func TestInGitHubActionsOnlyAcceptsTrue(t *testing.T) {
+	// No t.Parallel: the subtests read and write GITHUB_ACTIONS.
+	tests := []struct {
+		name  string
+		value string
+		unset bool
+		want  bool
+	}{
+		{name: "true enables annotations", value: "true", want: true},
+		{name: "TRUE enables annotations", value: "TRUE", want: true},
+		{name: "True enables annotations", value: "True", want: true},
+		{name: "false disables annotations", value: "false", want: false},
+		{name: "FALSE disables annotations", value: "FALSE", want: false},
+		{name: "an empty value disables annotations", value: "", want: false},
+		{name: "an unset variable disables annotations", unset: true, want: false},
+		{name: "a non-boolean value disables annotations", value: "1", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.unset {
+				// t.Setenv registers the restore of the original value, then
+				// unsetting leaves the variable absent for this subtest.
+				t.Setenv(annotationEnv, "true")
+				require.NoError(t, os.Unsetenv(annotationEnv))
+			} else {
+				t.Setenv(annotationEnv, tt.value)
+			}
+
+			assert.Equal(t, tt.want, inGitHubActions())
+		})
+	}
+}
+
+func TestAnnotationsFollowTheEnvironmentValue(t *testing.T) {
+	// No t.Parallel: it reads and writes GITHUB_ACTIONS.
+	result := &probe.CheckResult{
+		ContractID: "CDLZ",
+		OK:         false,
+		Checks:     []probe.Check{{Name: "code_ttl", Outcome: probe.OutcomeFail, Detail: "expired"}},
+	}
+
+	t.Setenv(annotationEnv, "false")
+	var off bytes.Buffer
+	emitCheckAnnotations(&off, result, inGitHubActions())
+	assert.Empty(t, off.String(), "GITHUB_ACTIONS=false must not emit annotations")
+
+	t.Setenv(annotationEnv, "true")
+	var on bytes.Buffer
+	emitCheckAnnotations(&on, result, inGitHubActions())
+	assert.Contains(t, on.String(), "::error title=soroprobe CDLZ%3A code_ttl::expired")
 }

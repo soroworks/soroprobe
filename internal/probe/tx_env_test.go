@@ -2,6 +2,7 @@ package probe_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
@@ -86,6 +87,17 @@ func TestTxErrors(t *testing.T) {
 	_, err = p.Tx(context.Background(), "00000000000000000000000000000000000000000000000000000000000000ff")
 	require.ErrorIs(t, err, probe.ErrTxNotFound)
 	assert.Contains(t, err.Error(), "the RPC keeps ledgers")
+}
+
+// TestTxRejectsNonHexHashOfCorrectLength covers issue #601: a 64-character
+// string that is the right length but not hexadecimal must be rejected
+// locally, not forwarded to the RPC.
+func TestTxRejectsNonHexHashOfCorrectLength(t *testing.T) {
+	fake, _ := txFake(t)
+	p := newProber(t, fake, health.Thresholds{})
+	notHex := strings.Repeat("g", 64)
+	_, err := p.Tx(context.Background(), notHex)
+	require.ErrorContains(t, err, "not a transaction hash")
 }
 
 // --- environment version (#157) ---

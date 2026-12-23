@@ -79,6 +79,7 @@ func TestEncodeExplicitTypes(t *testing.T) {
 
 		{"bytes", "bytes:deadbeef", xdr.ScValTypeScvBytes, "deadbeef"},
 		{"bytes with 0x", "bytes:0xdeadbeef", xdr.ScValTypeScvBytes, "deadbeef"},
+		{"bytes with 0X", "bytes:0XDEADBEEF", xdr.ScValTypeScvBytes, "deadbeef"},
 		{"bytes empty", "bytes:", xdr.ScValTypeScvBytes, ""},
 
 		{"account address", "addr:" + testAccount, xdr.ScValTypeScvAddress, testAccount},

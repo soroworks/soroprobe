@@ -193,6 +193,25 @@ func TestLoadFromFile(t *testing.T) {
 	assert.Equal(t, config.DefaultSourceAccount, cfg.SourceAccount)
 }
 
+func TestLoadFromFileSetsCORSOrigins(t *testing.T) {
+	path := writeConfig(t, `{"cors_origins": ["https://dashboard.example", "https://admin.example"]}`)
+
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"https://dashboard.example", "https://admin.example"}, cfg.CORSOrigins)
+}
+
+func TestLoadCORSOriginsEnvOverridesFile(t *testing.T) {
+	path := writeConfig(t, `{"cors_origins": ["https://dashboard.example"]}`)
+	t.Setenv(config.EnvCORSOrigins, "https://override.example")
+
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"https://override.example"}, cfg.CORSOrigins)
+}
+
 func TestLoadPerKindThresholdOverrides(t *testing.T) {
 	path := writeConfig(t, `{"thresholds":{"instance":{"warn":500,"critical":50},"code":{"warn":900}}}`)
 	t.Setenv(config.EnvDataCriticalLedgers, "25")

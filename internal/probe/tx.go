@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -79,6 +80,9 @@ type TxReport struct {
 func (p *Prober) Tx(ctx context.Context, hash string) (*TxReport, error) {
 	hash = strings.ToLower(strings.TrimSpace(hash))
 	if len(hash) != 64 {
+		return nil, fmt.Errorf("%q is not a transaction hash: want 64 hex characters", hash)
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
 		return nil, fmt.Errorf("%q is not a transaction hash: want 64 hex characters", hash)
 	}
 	tx, err := p.client.GetTransaction(ctx, protocol.GetTransactionRequest{Hash: hash})

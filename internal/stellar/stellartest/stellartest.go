@@ -164,6 +164,11 @@ type Fake struct {
 	NetworkRequests int
 	// Functions records the decoded function name of each simulated call.
 	Functions []string
+
+	// HealthHook, when set, is called synchronously inside GetHealth before
+	// it returns, so a test can hold several concurrent getHealth calls open
+	// at once to prove they were collapsed into one.
+	HealthHook func()
 }
 
 var _ stellar.Client = (*Fake)(nil)
@@ -338,7 +343,11 @@ func (f *Fake) GetFeeStats(context.Context) (protocol.GetFeeStatsResponse, error
 func (f *Fake) GetHealth(context.Context) (protocol.GetHealthResponse, error) {
 	f.mu.Lock()
 	f.HealthRequests++
+	hook := f.HealthHook
 	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if f.HealthErr != nil {
 		return protocol.GetHealthResponse{}, f.HealthErr
 	}

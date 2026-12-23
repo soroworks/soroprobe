@@ -327,7 +327,7 @@ value, resource cost and ledger footprint.
 
 | Flag | Description |
 | --- | --- |
-| `--file <path>` | Simulate named calls from a JSON file (`-` reads stdin). |
+| `--file <path>` | Simulate named calls from a JSON or YAML file (`-` reads stdin). |
 | `--report <path>` | Also write the JSON result to this file, for a CI artifact. |
 | `--baseline <path>` | Compare the cost against a saved simulation report (a previous `--json` output). |
 | `--max-increase <pct>` | Fail (exit 1) when a cost figure grows by more than this percentage. |
@@ -338,10 +338,12 @@ A call the contract rejects is **not** a tool error — it exits 0 and reports
 `FAILED` with the host's error text. Use `check` if you want a non-zero exit.
 
 `simulate --file` accepts a `calls` array containing `{name, contract_id,
-function, args}` entries. Calls run sequentially; a call that cannot run is
+function, args}` entries, in JSON or YAML (chosen by the file extension, as
+`check --file` does). Calls run sequentially; a call that cannot run is
 reported and does not prevent later calls from running. Text output includes
 the name, success, a truncated return value, instructions and fee; `--json`
-returns the complete results. Unknown JSON fields are rejected.
+returns the complete results. Unknown fields are rejected, as is anything
+after the first document, so a half-parsed file cannot pass for a complete one.
 
 **Cost against a baseline.** Absolute cost budgets need someone to pick
 numbers. Often the useful question is relative: did this change make the call
@@ -508,7 +510,7 @@ recorded hash is given), any `data_ttl`, `simulate`, then `cost` (when limits ar
 1 and 2 are kept distinct so a pipeline can tell "your contract is unhealthy"
 from "the tool broke".
 
-**GitHub Actions annotations.** Inside a workflow (`GITHUB_ACTIONS` is set)
+**GitHub Actions annotations.** Inside a workflow (`GITHUB_ACTIONS=true`)
 every failed or warned step also prints a workflow command, which GitHub shows
 on the run summary instead of burying it in the log:
 
@@ -516,13 +518,14 @@ on the run summary instead of burying it in the log:
 ::error title=soroprobe CDLZ…%3A code_ttl::expired at ledger 4038543
 ```
 
-`--json` suppresses annotations, since its consumer parses the document.
+`--json` and `--format json` or `--format markdown` suppress annotations, since
+their consumers parse or render the document.
 
 **Exit-code-only checks.** `--quiet` (`-q`) prints no report at all — success
 and check failure are told apart by the exit code alone. Errors that make
 SoroProbe itself fail (exit 2) still reach **stderr**, which is the point:
 `> /dev/null` used to hide them, and `--quiet` does not. `--quiet` cannot be
-combined with `--json` or `--report`.
+combined with `--json`, `--format json`, `--format markdown` or `--report`.
 
 **Checking many contracts at once.** `--file` runs every check listed in a
 JSON or YAML file (`-` reads stdin), so one CI step can cover a whole deployment:
@@ -545,12 +548,13 @@ result 1 passed, 1 failed, 0 could not run
 Each entry takes `name` (defaults to the contract ID, and must be unique),
 `contract_id`, `function`, `args`, `data_keys`, `data_durability`,
 `expected_wasm_hash` and `timeout`.
-Unknown keys are rejected, so a typo cannot silently drop a step. Checks run one
-at a time by default to stay inside public RPC rate limits; `--concurrency N`
-runs up to N checks at once for endpoints that allow it. Results remain in file
-order, and cancellation stops checks waiting to start. One check that cannot run
-is reported and the rest continue. The exit code is 2 if any check could not
-run, else 1 if any failed, else 0.
+Unknown keys are rejected, so a typo cannot silently drop a step, and the file
+must hold exactly one document: trailing content is an error, not a comment.
+Checks run one at a time by default to stay inside public RPC rate limits;
+`--concurrency N` runs up to N checks at once for endpoints that allow it.
+Results remain in file order, and cancellation stops checks waiting to start.
+One check that cannot run is reported and the rest continue. The exit code is 2
+if any check could not run, else 1 if any failed, else 0.
 
 `timeout` bounds a single check, as a Go duration string (`"45s"`); a check that
 outlives it is reported as one that could not run, and the batch continues.
@@ -1299,8 +1303,9 @@ soroprobe serve --addr 0.0.0.0:8080       # or: serve --api-token <token>
 
 With a token set, every route under `/v1` requires
 `Authorization: Bearer <token>`; anything else is a **401** with a
-`WWW-Authenticate` header. `/healthz` never requires auth, so a liveness probe
-needs no credential. Unset keeps today's open behaviour. Two details are
+`WWW-Authenticate` header. `/healthz`, `/readyz` and `/openapi.json` never
+require auth, so liveness and readiness probes need no credential and the API
+description stays readable. Unset keeps today's open behaviour. Two details are
 enforced rather than advised:
 
 - **Tokens shorter than 16 characters are rejected at startup.** A token short
@@ -1369,6 +1374,22 @@ curl -s localhost:8080/v1/simulate -d '{
 A baseline for a different contract or function is a **400**: it describes a
 call that was never made.
 
+The body also takes the other `simulate` options:
+
+| Field | CLI flag | Meaning |
+|---|---|---|
+| `source` | `--source` | Existing account (`G…`) to simulate as; its sequence number and authorizations are used. A secret key, a malformed address or an account the network does not have is a **400**. |
+| `decimals` | `--decimals` | Format an integer return value as a token amount (`return_value_formatted`); 0 to 77. |
+| `headroom_percent` | `--headroom` | Share of a network limit a resource may use before the result warns (default 80). |
+| `trace` | `--trace` | Build the cross-contract call tree. |
+
+```bash
+curl -s localhost:8080/v1/simulate -d '{
+  "contract_id": "CDLZ…", "function": "balance", "args": ["address:G…"],
+  "source": "G…", "decimals": 7
+}' | jq .return_value_formatted
+```
+
 ### `GET /v1/inspect/{contract}`
 
 Query parameters: `key` (repeatable), `durability`, `estimate_extend`.
@@ -1409,7 +1430,8 @@ run sequentially; split larger batches or use the CLI.
 | 200 | The probe ran. **Read `success` / `ok` in the body for the verdict.** |
 | 400 | Bad input — malformed contract id, bad argument, unknown durability |
 | 401 | `API_TOKEN` is set and the bearer token is missing or wrong |
-| 404 | No such route |
+| 404 | No such route. The body is `{"error":"route not found"}`. |
+| 405 | The route exists but does not accept this method. The body is `{"error":"method not allowed"}` and `Allow` lists the accepted methods. |
 | 502 | Upstream RPC failed |
 | 503 | `/readyz` only: the RPC endpoint is unreachable, unhealthy, or on another network |
 

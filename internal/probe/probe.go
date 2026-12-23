@@ -118,18 +118,18 @@ func New(opts Options) (*Prober, error) {
 // SorobanTransactionData instead. Fees are in stroops (1 XLM = 10,000,000).
 type Cost struct {
 	// Instructions is the CPU instruction count.
-	Instructions uint32 `json:"instructions"`
+	Instructions uint32 `json:"instructions" yaml:"instructions"`
 	// DiskReadBytes counts bytes read from disk. Named ReadBytes before
 	// protocol 23.
-	DiskReadBytes uint32 `json:"disk_read_bytes"`
+	DiskReadBytes uint32 `json:"disk_read_bytes" yaml:"disk_read_bytes"`
 	// WriteBytes counts bytes written to the ledger.
-	WriteBytes uint32 `json:"write_bytes"`
+	WriteBytes uint32 `json:"write_bytes" yaml:"write_bytes"`
 	// ResourceFee is the resource fee in the returned transaction data.
-	ResourceFee int64 `json:"resource_fee_stroops"`
+	ResourceFee int64 `json:"resource_fee_stroops" yaml:"resource_fee_stroops"`
 	// MinResourceFee is the minimum resource fee RPC recommends adding.
-	MinResourceFee int64 `json:"min_resource_fee_stroops"`
+	MinResourceFee int64 `json:"min_resource_fee_stroops" yaml:"min_resource_fee_stroops"`
 	// EstimatedTotalFee is the estimated total fee (resource fee plus base inclusion fee) in stroops.
-	EstimatedTotalFee int64 `json:"estimated_total_fee_stroops"`
+	EstimatedTotalFee int64 `json:"estimated_total_fee_stroops" yaml:"estimated_total_fee_stroops"`
 }
 
 // Footprint lists the ledger entries an invocation would touch.

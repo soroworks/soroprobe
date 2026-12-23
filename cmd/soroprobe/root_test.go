@@ -739,6 +739,38 @@ func TestABIFileMutualExclusionWithSoroVault(t *testing.T) {
 	assert.Contains(t, err.Error(), "giving both --abi-file and --sorovault-url is an error")
 }
 
+// TestABIFromChainMutualExclusion covers issue #551: --abi-from-chain used to
+// silently override --sorovault-url and --abi-file instead of being rejected
+// like the other two already reject each other.
+func TestABIFromChainMutualExclusion(t *testing.T) {
+	fake := stellartest.NewFake(t)
+
+	t.Run("with sorovault-url", func(t *testing.T) {
+		_, err := runWithFake(t, fake, "simulate", stellartest.SACContract, "decimals",
+			"--abi-from-chain", "--sorovault-url", "http://localhost:8080")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "giving both --abi-from-chain and --sorovault-url is an error")
+	})
+
+	t.Run("with abi-file", func(t *testing.T) {
+		_, err := runWithFake(t, fake, "simulate", stellartest.SACContract, "decimals",
+			"--abi-from-chain", "--abi-file", "some_file.json")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "giving both --abi-from-chain and --abi-file is an error")
+	})
+
+	t.Run("abi-from-chain alone is accepted", func(t *testing.T) {
+		_, err := runWithFake(t, fake, "simulate", stellartest.SACContract, "decimals", "--abi-from-chain")
+		require.NoError(t, err)
+	})
+
+	t.Run("explicitly disabling abi-from-chain does not conflict", func(t *testing.T) {
+		_, err := runWithFake(t, fake, "simulate", stellartest.SACContract, "decimals",
+			"--abi-from-chain=false", "--sorovault-url", "http://localhost:8080")
+		require.NoError(t, err)
+	})
+}
+
 func TestCheckStandardIsValidatedBeforeAnyRequest(t *testing.T) {
 	err := runWith(t, "check", "--standard", "erc20", stellartest.SACContract)
 	require.Error(t, err)
@@ -763,4 +795,13 @@ func TestCheckStandardFailureExitsOne(t *testing.T) {
 	assertExitCodeOne(t, err)
 	assert.Contains(t, out, "standard:sep41:")
 	assert.Contains(t, out, "FAIL")
+}
+
+func TestServeHelpNamesEveryUnauthenticatedRoute(t *testing.T) {
+	// The router keeps /healthz, /readyz and /openapi.json outside the token
+	// check; the help must not tell operators only /healthz is open.
+	long := newServeCmd(&options{}).Long
+	for _, route := range []string{"/healthz", "/readyz", "/openapi.json"} {
+		assert.Contains(t, long, route)
+	}
 }

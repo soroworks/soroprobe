@@ -150,6 +150,26 @@ func TestCheckFromSoroForgeNeedsAToken(t *testing.T) {
 	assert.False(t, errors.As(err, &failed), "a missing token is a tool failure, not a failed check")
 }
 
+func TestCheckFromSoroForgeSkipsTheHashCheckForAStellarAssetContract(t *testing.T) {
+	t.Setenv(config.EnvSoroForgeToken, "read-only-token")
+
+	fake := stellartest.NewFake(t)
+	server, _ := fakeSoroForge(t, []map[string]any{
+		soroForgeContract("usdc", stellartest.SACContract, "stellar_asset"),
+	})
+
+	out, err := runWithFake(t, fake, "check", "--from-soroforge", server.URL, "--network", "testnet", "--json")
+	require.NoError(t, err)
+
+	var result probe.BatchResult
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Len(t, result.Items, 1)
+	require.NotNil(t, result.Items[0].Result)
+
+	check := findResultCheck(result.Items[0].Result.Checks, "wasm_hash")
+	require.Nil(t, check, "a Stellar Asset Contract entry must not produce a wasm_hash check at all")
+}
+
 func TestCheckFromSoroForgeReportsAnAuthFailureAsCouldNotRun(t *testing.T) {
 	t.Setenv(config.EnvSoroForgeToken, "expired-token")
 

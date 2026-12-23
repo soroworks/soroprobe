@@ -240,10 +240,12 @@ func (c *RPCClient) GetLatestLedger(ctx context.Context) (protocol.GetLatestLedg
 
 // GetLedgers implements Client.
 func (c *RPCClient) GetLedgers(ctx context.Context, req protocol.GetLedgersRequest) (protocol.GetLedgersResponse, error) {
-	ctx, cancel := c.withTimeout(ctx)
-	defer cancel()
-
-	resp, err := c.inner.GetLedgers(ctx, req)
+	var resp protocol.GetLedgersResponse
+	err := c.retry(ctx, "getLedgers", func(reqCtx context.Context) error {
+		var callErr error
+		resp, callErr = c.inner.GetLedgers(reqCtx, req)
+		return callErr
+	})
 	if err != nil {
 		return resp, fmt.Errorf("getLedgers: %w", err)
 	}
@@ -266,10 +268,12 @@ func (c *RPCClient) GetNetwork(ctx context.Context) (protocol.GetNetworkResponse
 
 // GetFeeStats implements Client.
 func (c *RPCClient) GetFeeStats(ctx context.Context) (protocol.GetFeeStatsResponse, error) {
-	ctx, cancel := c.withTimeout(ctx)
-	defer cancel()
-
-	resp, err := c.inner.GetFeeStats(ctx)
+	var resp protocol.GetFeeStatsResponse
+	err := c.retry(ctx, "getFeeStats", func(reqCtx context.Context) error {
+		var callErr error
+		resp, callErr = c.inner.GetFeeStats(reqCtx)
+		return callErr
+	})
 	if err != nil {
 		return resp, fmt.Errorf("getFeeStats: %w", err)
 	}
@@ -278,11 +282,13 @@ func (c *RPCClient) GetFeeStats(ctx context.Context) (protocol.GetFeeStatsRespon
 
 // GetTransaction implements Client.
 func (c *RPCClient) GetTransaction(ctx context.Context, req protocol.GetTransactionRequest) (protocol.GetTransactionResponse, error) {
-	ctx, cancel := c.withTimeout(ctx)
-	defer cancel()
-
+	var resp protocol.GetTransactionResponse
 	start := time.Now()
-	resp, err := c.inner.GetTransaction(ctx, req)
+	err := c.retry(ctx, "getTransaction", func(reqCtx context.Context) error {
+		var callErr error
+		resp, callErr = c.inner.GetTransaction(reqCtx, req)
+		return callErr
+	})
 	c.log.Debug("getTransaction", "hash", req.Hash, "status", resp.Status, "took", time.Since(start), "err", err)
 	if err != nil {
 		return resp, fmt.Errorf("getTransaction: %w", err)
@@ -306,11 +312,13 @@ func (c *RPCClient) GetHealth(ctx context.Context) (protocol.GetHealthResponse, 
 
 // GetEvents implements Client.
 func (c *RPCClient) GetEvents(ctx context.Context, req protocol.GetEventsRequest) (protocol.GetEventsResponse, error) {
-	ctx, cancel := c.withTimeout(ctx)
-	defer cancel()
-
+	var resp protocol.GetEventsResponse
 	start := time.Now()
-	resp, err := c.inner.GetEvents(ctx, req)
+	err := c.retry(ctx, "getEvents", func(reqCtx context.Context) error {
+		var callErr error
+		resp, callErr = c.inner.GetEvents(reqCtx, req)
+		return callErr
+	})
 	c.log.Debug("getEvents", "events", len(resp.Events), "took", time.Since(start), "err", err)
 	if err != nil {
 		return resp, fmt.Errorf("getEvents: %w", err)

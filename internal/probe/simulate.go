@@ -16,50 +16,50 @@ import (
 // SimulateRequest describes an invocation to simulate.
 type SimulateRequest struct {
 	// ContractID is the strkey contract address ("C...").
-	ContractID string `json:"contract_id"`
+	ContractID string `json:"contract_id" yaml:"contract_id"`
 	// Function is the contract function to call.
-	Function string `json:"function"`
+	Function string `json:"function" yaml:"function"`
 	// Args are argument specifications in the scval package's "type:value" form.
-	Args []string `json:"args,omitempty"`
+	Args []string `json:"args,omitempty" yaml:"args,omitempty"`
 	// Envelope, when set, is a prebuilt base64 XDR transaction envelope to
 	// simulate directly instead of building one from ContractID, Function
 	// and Args.
-	Envelope string `json:"envelope,omitempty"`
+	Envelope string `json:"envelope,omitempty" yaml:"envelope,omitempty"`
 	// Baseline, when set, is a saved simulation report whose cost this
 	// simulation is compared against. It must name the same contract and
 	// function; see ErrBaselineMismatch.
-	Baseline *Baseline `json:"baseline,omitempty"`
+	Baseline *Baseline `json:"baseline,omitempty" yaml:"baseline,omitempty"`
 	// MaxIncreasePercent, when set, is the largest percentage increase in
 	// any cost figure that is tolerated. It only has an effect alongside a
 	// Baseline.
-	MaxIncreasePercent *float64 `json:"max_increase_percent,omitempty"`
+	MaxIncreasePercent *float64 `json:"max_increase_percent,omitempty" yaml:"max_increase_percent,omitempty"`
 	// Repeat, when greater than one, simulates the call that many times and
 	// reports the spread between the runs. It is how a noisy estimate is
 	// told apart from a stable one.
-	Repeat int `json:"repeat,omitempty"`
+	Repeat int `json:"repeat,omitempty" yaml:"repeat,omitempty"`
 	// Source, when set, is the account ("G...") the call is simulated as.
 	// The account must exist: its sequence number is read from the ledger,
 	// so calls whose behavior depends on the invoker see the real one.
 	// Empty means the configured placeholder source account.
-	Source string `json:"source,omitempty"`
+	Source string `json:"source,omitempty" yaml:"source,omitempty"`
 	// HeadroomPercent is the share of a network limit a resource may use
 	// before the result warns about it. Zero means DefaultHeadroomPercent.
-	HeadroomPercent float64 `json:"headroom_percent,omitempty"`
+	HeadroomPercent float64 `json:"headroom_percent,omitempty" yaml:"headroom_percent,omitempty"`
 	// Trace builds the cross-contract call tree from the simulation's
 	// diagnostic events.
-	Trace bool `json:"trace,omitempty"`
+	Trace bool `json:"trace,omitempty" yaml:"trace,omitempty"`
 	// MaxSpreadPercent, when set alongside Repeat, is the largest spread in
 	// any cost figure, as a percentage of its minimum, that is tolerated
 	// before the call is reported as noisy. A nil value reports the spread
 	// without judging it.
-	MaxSpreadPercent *float64 `json:"max_spread_percent,omitempty"`
+	MaxSpreadPercent *float64 `json:"max_spread_percent,omitempty" yaml:"max_spread_percent,omitempty"`
 	// Decimals, when set, formats integer return values as token amounts
 	// with this decimal count.
-	Decimals *int `json:"decimals,omitempty"`
+	Decimals *int `json:"decimals,omitempty" yaml:"decimals,omitempty"`
 	// DisableTypedDecoding, when true, skips ABI-guided argument annotation
 	// and returns arguments as given. Set by Check when a WASM hash mismatch
 	// is detected, since the cataloged interface may not match the live code.
-	DisableTypedDecoding bool `json:"-"`
+	DisableTypedDecoding bool `json:"-" yaml:"-"`
 }
 
 // ErrBaselineMismatch is returned when a baseline names a different contract
@@ -74,11 +74,11 @@ var ErrBaselineMismatch = errors.New("the baseline does not match the call")
 // earlier run can be fed back in unchanged.
 type Baseline struct {
 	// ContractID is the contract the baseline was taken against.
-	ContractID string `json:"contract_id"`
+	ContractID string `json:"contract_id" yaml:"contract_id"`
 	// Function is the function the baseline was taken against.
-	Function string `json:"function"`
+	Function string `json:"function" yaml:"function"`
 	// Cost is the cost the baseline recorded.
-	Cost Cost `json:"cost"`
+	Cost Cost `json:"cost" yaml:"cost"`
 }
 
 // CostChange is the change in one cost figure between a baseline and a
@@ -183,13 +183,13 @@ func CompareCost(baseline, current Cost, maxIncreasePercent *float64) CostCompar
 
 // NamedSimulation is one named invocation in a simulation batch.
 type NamedSimulation struct {
-	Name string `json:"name,omitempty"`
-	SimulateRequest
+	Name            string `json:"name,omitempty" yaml:"name,omitempty"`
+	SimulateRequest `yaml:",inline"`
 }
 
 // SimulateBatchRequest is a list of invocations to simulate sequentially.
 type SimulateBatchRequest struct {
-	Calls []NamedSimulation `json:"calls"`
+	Calls []NamedSimulation `json:"calls" yaml:"calls"`
 }
 
 // SimulateBatchItem is the outcome of one simulation in a batch.

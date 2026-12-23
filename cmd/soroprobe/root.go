@@ -239,6 +239,18 @@ func (o *options) applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) err
 	if flags.Changed("abi-file") {
 		cfg.ABIFile, _ = flags.GetString("abi-file")
 	}
+	// --abi-from-chain silently took priority over --sorovault-url and
+	// --abi-file (see newLiveProber's if/else-if chain); reject the
+	// combination up front instead, the same way --sorovault-url and
+	// --abi-file already reject each other in Config.Validate.
+	if flags.Changed("abi-from-chain") && o.abiFromChain {
+		if flags.Changed("sorovault-url") {
+			return errors.New("giving both --abi-from-chain and --sorovault-url is an error")
+		}
+		if flags.Changed("abi-file") {
+			return errors.New("giving both --abi-from-chain and --abi-file is an error")
+		}
+	}
 	// --api-token is declared on serve, but resolved here so that a token
 	// too short to be safe is rejected by Validate before the server starts.
 	if flags.Changed("api-token") {

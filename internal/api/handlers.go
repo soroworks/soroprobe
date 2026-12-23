@@ -46,11 +46,19 @@ func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.prober.Ready(r.Context(), s.networkPassphrase)
+	// singleflight.Do collapses every request that arrives while the cache is
+	// stale into the one RPC call already in flight, instead of each making
+	// its own: a cache expiry under load must not multiply RPC traffic.
+	errVal, _, _ := s.readySingleflight.Do("ready", func() (any, error) {
+		err := s.prober.Ready(r.Context(), s.networkPassphrase)
 
-	s.readyMu.Lock()
-	s.readyErr, s.readyAt, s.readySet = err, time.Now(), true
-	s.readyMu.Unlock()
+		s.readyMu.Lock()
+		s.readyErr, s.readyAt, s.readySet = err, time.Now(), true
+		s.readyMu.Unlock()
+
+		return err, nil
+	})
+	err, _ := errVal.(error)
 
 	s.writeReadiness(w, err)
 }
@@ -114,6 +122,40 @@ type simulateBody struct {
 	// MaxIncreasePercent is the largest tolerated percentage increase in any
 	// cost figure. It only has an effect alongside a baseline.
 	MaxIncreasePercent *float64 `json:"max_increase_percent,omitempty"`
+	// Source is the existing account ("G...") to simulate as, as --source.
+	Source string `json:"source,omitempty"`
+	// Decimals formats integer return values as token amounts, as --decimals.
+	Decimals *int `json:"decimals,omitempty"`
+	// HeadroomPercent and Trace were documented in openapi.json but rejected
+	// as unknown fields; they mirror --headroom and --trace.
+	HeadroomPercent float64 `json:"headroom_percent,omitempty"`
+	Trace           bool    `json:"trace,omitempty"`
+}
+
+// maxSimulateDecimals bounds decimals. The largest Soroban integer, a u256,
+// has 78 digits, so more decimals than that only pads zeros, and the
+// formatter pads one digit at a time: an unbounded value from the network
+// would let a single request spend quadratic CPU.
+const maxSimulateDecimals = 77
+
+// validate rejects option values the prober would otherwise turn into an
+// upstream (502) error or silently ignore.
+func (b simulateBody) validate() error {
+	if b.Source != "" {
+		if strkey.IsValidEd25519SecretSeed(strings.TrimSpace(b.Source)) {
+			return probe.ErrSecretKey
+		}
+		if !strkey.IsValidEd25519PublicKey(strings.TrimSpace(b.Source)) {
+			return fmt.Errorf("source must be an account address (G...), got %q", b.Source)
+		}
+	}
+	if b.Decimals != nil && (*b.Decimals < 0 || *b.Decimals > maxSimulateDecimals) {
+		return fmt.Errorf("decimals must be between 0 and %d, got %d", maxSimulateDecimals, *b.Decimals)
+	}
+	if math.IsNaN(b.HeadroomPercent) || b.HeadroomPercent < 0 || b.HeadroomPercent > 100 {
+		return fmt.Errorf("headroom_percent must be between 0 and 100, got %v", b.HeadroomPercent)
+	}
+	return nil
 }
 
 // maxAPIBatchChecks is lower than probe.MaxBatchChecks because the whole
@@ -128,11 +170,11 @@ func (s *Server) handleChecks(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
+		s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 		return
 	}
 	if len(body.Checks) > maxAPIBatchChecks {
-		writeError(w, http.StatusBadRequest, fmt.Errorf(
+		s.writeError(w, r, http.StatusBadRequest, fmt.Errorf(
 			"%d checks exceeds the per-request limit of %d; split the batch or use `soroprobe check --file`",
 			len(body.Checks), maxAPIBatchChecks))
 		return
@@ -140,7 +182,7 @@ func (s *Server) handleChecks(w http.ResponseWriter, r *http.Request) {
 
 	result, err := s.prober.CheckBatch(r.Context(), body)
 	if err != nil {
-		writeError(w, statusForError(err), err)
+		s.writeError(w, r, statusForError(err), err)
 		return
 	}
 
@@ -154,11 +196,15 @@ func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
+		s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 		return
 	}
 	if body.ContractID == "" || body.Function == "" {
-		writeError(w, http.StatusBadRequest, errors.New("contract_id and function are required"))
+		s.writeError(w, r, http.StatusBadRequest, errors.New("contract_id and function are required"))
+		return
+	}
+	if err := body.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 
@@ -168,9 +214,13 @@ func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
 		Args:               body.Args,
 		Baseline:           body.Baseline,
 		MaxIncreasePercent: body.MaxIncreasePercent,
+		Source:             body.Source,
+		Decimals:           body.Decimals,
+		HeadroomPercent:    body.HeadroomPercent,
+		Trace:              body.Trace,
 	})
 	if err != nil {
-		writeError(w, statusForError(err), err)
+		s.writeError(w, r, statusForError(err), err)
 		return
 	}
 
@@ -182,13 +232,13 @@ func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
 	durability, err := durabilityParam(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		s.writeError(w, r, http.StatusBadRequest, err)
 		return
 	}
 
 	estimateExtend, err := estimateExtendParam(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		s.writeError(w, r, http.StatusBadRequest, err)
 		return
 	}
 
@@ -199,7 +249,7 @@ func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
 		EstimateExtend: estimateExtend,
 	})
 	if err != nil {
-		writeError(w, statusForError(err), err)
+		s.writeError(w, r, statusForError(err), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -222,14 +272,14 @@ func estimateExtendParam(r *http.Request) (uint32, error) {
 func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	durability, err := durabilityParam(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		s.writeError(w, r, http.StatusBadRequest, err)
 		return
 	}
 
 	query := r.URL.Query()
 	if standard := query.Get("standard"); standard != "" {
 		if _, err := abi.LookupStandard(standard); err != nil {
-			writeError(w, http.StatusBadRequest, err)
+			s.writeError(w, r, http.StatusBadRequest, err)
 			return
 		}
 	}
@@ -246,7 +296,7 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	if val := query.Get("max_instructions"); val != "" {
 		v, err := strconv.ParseUint(val, 10, 32)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid max_instructions: %w", err))
+			s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid max_instructions: %w", err))
 			return
 		}
 		u32v := uint32(v) //nolint:gosec // G115: bounded by ParseUint(,10,32)
@@ -255,7 +305,7 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	if val := query.Get("max_fee"); val != "" {
 		v, err := strconv.ParseInt(val, 10, 64)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid max_fee: %w", err))
+			s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid max_fee: %w", err))
 			return
 		}
 		checkReq.MaxFeeStroops = &v
@@ -263,20 +313,20 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	if val := query.Get("max_write_bytes"); val != "" {
 		v, err := strconv.ParseUint(val, 10, 32)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid max_write_bytes: %w", err))
+			s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid max_write_bytes: %w", err))
 			return
 		}
 		u32v := uint32(v) //nolint:gosec // G115: bounded by ParseUint(,10,32)
 		checkReq.MaxWriteBytes = &u32v
 	}
 	if err := checkOptionParams(query, &checkReq); err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		s.writeError(w, r, http.StatusBadRequest, err)
 		return
 	}
 
 	result, err := s.prober.Check(r.Context(), checkReq)
 	if err != nil {
-		writeError(w, statusForError(err), err)
+		s.writeError(w, r, statusForError(err), err)
 		return
 	}
 
@@ -331,7 +381,7 @@ func checkOptionParams(query url.Values, req *probe.CheckRequest) error {
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	contractID := chi.URLParam(r, "contract")
 	if contractID == "" {
-		writeError(w, http.StatusBadRequest, errors.New("contract id is required"))
+		s.writeError(w, r, http.StatusBadRequest, errors.New("contract id is required"))
 		return
 	}
 
@@ -343,7 +393,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
 		limit, err := strconv.ParseUint(limitStr, 10, 32)
 		if err != nil || limit == 0 {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid limit %q", limitStr))
+			s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid limit %q", limitStr))
 			return
 		}
 		opts.Limit = uint(limit)
@@ -352,7 +402,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if startStr := r.URL.Query().Get("start_ledger"); startStr != "" {
 		start, err := strconv.ParseUint(startStr, 10, 32)
 		if err != nil || start == 0 {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid start_ledger %q", startStr))
+			s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid start_ledger %q", startStr))
 			return
 		}
 		opts.StartLedger = uint32(start)
@@ -360,7 +410,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.prober.Events(r.Context(), contractID, opts)
 	if err != nil {
-		writeError(w, statusForError(err), err)
+		s.writeError(w, r, statusForError(err), err)
 		return
 	}
 
@@ -388,7 +438,9 @@ func statusForError(err error) int {
 		errors.Is(err, abi.ErrArgumentCount),
 		errors.Is(err, probe.ErrBaselineMismatch),
 		errors.Is(err, probe.ErrEventsOptionsConflict),
-		errors.Is(err, probe.ErrStartLedgerOutOfRetention):
+		errors.Is(err, probe.ErrStartLedgerOutOfRetention),
+		// The caller named a source account the network does not have.
+		errors.Is(err, probe.ErrAccountNotFound):
 		return http.StatusBadRequest
 	case strings.Contains(msg, "invalid contract id"),
 		strings.Contains(msg, "argument "),

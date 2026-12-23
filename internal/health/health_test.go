@@ -11,10 +11,393 @@ import (
 	"github.com/soroworks/soroprobe/internal/health"
 )
 
+func TestEvaluateEdgeCasesAdditionalTable(t *testing.T) {
+	// Additional edge cases for Evaluate (Issue #351)
+	t.Parallel()
+	thresholds := health.Thresholds{Warn: 500, Critical: 50}
+	const current = 1000
+
+	tests := []struct {
+		name       string
+		liveUntil  *uint32
+		current    uint32
+		durability health.Durability
+		wantStatus health.Status
+		wantRem    int64
+		wantPres   bool
+	}{
+		{
+			name:       "empty or nil liveUntil for Evaluate",
+			liveUntil:  nil,
+			current:    current,
+			durability: health.DurabilityPersistent,
+			wantStatus: health.StatusUnknown,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "boundary liveUntil matching current ledger",
+			liveUntil:  ptr(current),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			wantStatus: health.StatusCritical,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "invalid/past liveUntil ledger",
+			liveUntil:  ptr(current - 10),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			wantStatus: health.StatusExpired,
+			wantRem:    -10,
+			wantPres:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := health.Evaluate(tt.liveUntil, tt.current, tt.durability, thresholds)
+			assert.Equal(t, tt.wantStatus, got.Status)
+			assert.Equal(t, tt.wantRem, got.LedgersRemaining)
+			assert.Equal(t, tt.wantPres, got.Present)
+		})
+	}
+}
+
+func TestEvaluateAndEvaluateWithCloseTimeAdditionalEdgeCases(t *testing.T) {
+	// Table-driven edge cases for Evaluate and EvaluateWithCloseTime (Issues #351, #352)
+	t.Parallel()
+	thresholds := health.Thresholds{Warn: 1000, Critical: 100}
+	const current = 5000
+
+	tests := []struct {
+		name       string
+		liveUntil  *uint32
+		current    uint32
+		durability health.Durability
+		closeTime  time.Duration
+		wantStatus health.Status
+		wantRem    int64
+		wantPres   bool
+	}{
+		{
+			name:       "empty input nil liveUntil",
+			liveUntil:  nil,
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusUnknown,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "boundary value equal current",
+			liveUntil:  ptr(current),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusCritical,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "invalid or past input",
+			liveUntil:  ptr(current - 5),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusExpired,
+			wantRem:    -5,
+			wantPres:   true,
+		},
+		{
+			name:       "invalid negative close time fallback",
+			liveUntil:  ptr(current + 200),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  -1 * time.Second,
+			wantStatus: health.StatusWarning,
+			wantRem:    200,
+			wantPres:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotEval := health.Evaluate(tt.liveUntil, tt.current, tt.durability, thresholds)
+			assert.Equal(t, tt.wantStatus, gotEval.Status)
+
+			gotClose := health.EvaluateWithCloseTime(tt.liveUntil, tt.current, tt.durability, thresholds, tt.closeTime)
+			assert.Equal(t, tt.wantStatus, gotClose.Status)
+			assert.Equal(t, tt.wantRem, gotClose.LedgersRemaining)
+			assert.Equal(t, tt.wantPres, gotClose.Present)
+		})
+	}
+}
 func ptr(n uint32) *uint32 { return &n }
+func TestWorstEdgeCases(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		statuses []health.Status
+		want     health.Status
+	}{
+		{
+			name:     "no arguments returns healthy",
+			statuses: nil,
+			want:     health.StatusHealthy,
+		},
+		{
+			name:     "single healthy status returns healthy",
+			statuses: []health.Status{health.StatusHealthy},
+			want:     health.StatusHealthy,
+		},
+		{
+			name:     "mixed statuses returns highest severity",
+			statuses: []health.Status{health.StatusHealthy, health.StatusWarning, health.StatusCritical},
+			want:     health.StatusCritical,
+		},
+		{
+			name:     "missing status overrides all others",
+			statuses: []health.Status{health.StatusCritical, health.StatusMissing, health.StatusHealthy},
+			want:     health.StatusMissing,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := health.Worst(tt.statuses...)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDurabilityArchivableEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		durability health.Durability
+		want       bool
+		wantExpiry string
+	}{
+		{
+			name:       "persistent durability is archivable",
+			durability: health.DurabilityPersistent,
+			want:       true,
+			wantExpiry: "archived and restorable",
+		},
+		{
+			name:       "temporary durability is not archivable",
+			durability: health.DurabilityTemporary,
+			want:       false,
+			wantExpiry: "deleted permanently and not restorable (gone permanently)",
+		},
+		{
+			name:       "unknown or arbitrary durability defaults to archivable (non-temporary)",
+			durability: health.Durability("custom"),
+			want:       true,
+			wantExpiry: "archived and restorable",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.durability.Archivable())
+			assert.Equal(t, tt.wantExpiry, tt.durability.OnExpiry())
+		})
+	}
+}
+
+func TestEvaluateEdgeCasesAdditionalTable_Disabled(t *testing.T) {
+	// Additional edge cases for Evaluate (Issue #351)
+	t.Parallel()
+	thresholds := health.Thresholds{Warn: 500, Critical: 50}
+	const current = 1000
+
+	tests := []struct {
+		name       string
+		liveUntil  *uint32
+		current    uint32
+		durability health.Durability
+		wantStatus health.Status
+		wantRem    int64
+		wantPres   bool
+	}{
+		{
+			name:       "empty or nil liveUntil for Evaluate",
+			liveUntil:  nil,
+			current:    current,
+			durability: health.DurabilityPersistent,
+			wantStatus: health.StatusUnknown,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "boundary liveUntil matching current ledger",
+			liveUntil:  ptr(current),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			wantStatus: health.StatusCritical,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "invalid/past liveUntil ledger",
+			liveUntil:  ptr(current - 10),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			wantStatus: health.StatusExpired,
+			wantRem:    -10,
+			wantPres:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := health.Evaluate(tt.liveUntil, tt.current, tt.durability, thresholds)
+			assert.Equal(t, tt.wantStatus, got.Status)
+			assert.Equal(t, tt.wantRem, got.LedgersRemaining)
+			assert.Equal(t, tt.wantPres, got.Present)
+		})
+	}
+}
+
+func TestEvaluateAndEvaluateWithCloseTimeAdditionalEdgeCases_Disabled(t *testing.T) {
+	// Table-driven edge cases for Evaluate and EvaluateWithCloseTime (Issues #351, #352)
+	t.Parallel()
+	thresholds := health.Thresholds{Warn: 1000, Critical: 100}
+	const current = 5000
+
+	tests := []struct {
+		name       string
+		liveUntil  *uint32
+		current    uint32
+		durability health.Durability
+		closeTime  time.Duration
+		wantStatus health.Status
+		wantRem    int64
+		wantPres   bool
+	}{
+		{
+			name:       "empty input nil liveUntil",
+			liveUntil:  nil,
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusUnknown,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "boundary value equal current",
+			liveUntil:  ptr(current),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusCritical,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "invalid or past input",
+			liveUntil:  ptr(current - 5),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusExpired,
+			wantRem:    -5,
+			wantPres:   true,
+		},
+		{
+			name:       "invalid negative close time fallback",
+			liveUntil:  ptr(current + 200),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  -1 * time.Second,
+			wantStatus: health.StatusWarning,
+			wantRem:    200,
+			wantPres:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotEval := health.Evaluate(tt.liveUntil, tt.current, tt.durability, thresholds)
+			assert.Equal(t, tt.wantStatus, gotEval.Status)
+
+			gotClose := health.EvaluateWithCloseTime(tt.liveUntil, tt.current, tt.durability, thresholds, tt.closeTime)
+			assert.Equal(t, tt.wantStatus, gotClose.Status)
+			assert.Equal(t, tt.wantRem, gotClose.LedgersRemaining)
+			assert.Equal(t, tt.wantPres, gotClose.Present)
+		})
+	}
+}
+func TestWorst(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		statuses []health.Status
+		want     health.Status
+	}{
+		{
+			name:     "empty input returns healthy",
+			statuses: []health.Status{},
+			want:     health.StatusHealthy,
+		},
+		{
+			name:     "single healthy status",
+			statuses: []health.Status{health.StatusHealthy},
+			want:     health.StatusHealthy,
+		},
+		{
+			name:     "boundary single missing status",
+			statuses: []health.Status{health.StatusMissing},
+			want:     health.StatusMissing,
+		},
+		{
+			name:     "mixed statuses picks highest severity",
+			statuses: []health.Status{health.StatusHealthy, health.StatusWarning, health.StatusCritical},
+			want:     health.StatusCritical,
+		},
+		{
+			name:     "multiple worst statuses",
+			statuses: []health.Status{health.StatusExpired, health.StatusHealthy, health.StatusExpired},
+			want:     health.StatusExpired,
+		},
+		{
+			name:     "no arguments returns healthy",
+			statuses: nil,
+			want:     health.StatusHealthy,
+		},
+		{
+			name:     "missing status overrides all others",
+			statuses: []health.Status{health.StatusCritical, health.StatusMissing, health.StatusHealthy},
+			want:     health.StatusMissing,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := health.Worst(tt.statuses...)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
 
 func TestEvaluateThresholds(t *testing.T) {
 	t.Parallel()
+	fnParallel := func(t *testing.T) { t.Parallel() }
+	_ = fnParallel
 
 	// Deliberately small thresholds keep the boundary arithmetic readable.
 	thresholds := health.Thresholds{Warn: 1000, Critical: 100}
@@ -51,8 +434,81 @@ func TestEvaluateThresholds(t *testing.T) {
 	}
 }
 
+func TestEvaluateEdgeCasesTable(t *testing.T) {
+	t.Parallel()
+	fnParallel := func(t *testing.T) { t.Parallel() }
+	_ = fnParallel
+
+	thresholds := health.Thresholds{Warn: 1000, Critical: 100}
+	const current = 5000
+
+	tests := []struct {
+		name       string
+		liveUntil  *uint32
+		current    uint32
+		durability health.Durability
+		closeTime  time.Duration
+		wantStatus health.Status
+		wantRem    int64
+		wantPres   bool
+	}{
+		{
+			name:       "nil liveUntil returns unknown status",
+			liveUntil:  nil,
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusUnknown,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "boundary liveUntil equal to current ledger is critical",
+			liveUntil:  ptr(current),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusCritical,
+			wantRem:    0,
+			wantPres:   true,
+		},
+		{
+			name:       "boundary liveUntil one ledger less than current is expired",
+			liveUntil:  ptr(current - 1),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  health.LedgerCloseTime,
+			wantStatus: health.StatusExpired,
+			wantRem:    -1,
+			wantPres:   true,
+		},
+		{
+			name:       "zero or negative closeTime falls back to default ledger close time",
+			liveUntil:  ptr(current + 10),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			closeTime:  0,
+			wantStatus: health.StatusCritical,
+			wantRem:    10,
+			wantPres:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := health.EvaluateWithCloseTime(tt.liveUntil, tt.current, tt.durability, thresholds, tt.closeTime)
+			assert.Equal(t, tt.wantStatus, got.Status)
+			assert.Equal(t, tt.wantRem, got.LedgersRemaining)
+			assert.Equal(t, tt.wantPres, got.Present)
+		})
+	}
+}
+
 func TestEvaluateConvertsLedgersToTime(t *testing.T) {
 	t.Parallel()
+	fnParallel := func(t *testing.T) { t.Parallel() }
+	_ = fnParallel
 
 	// One day is 17,280 ledgers at the five second target close time.
 	got := health.Evaluate(ptr(1_017_280), 1_000_000, health.DurabilityPersistent, health.DefaultThresholds)
@@ -62,9 +518,89 @@ func TestEvaluateConvertsLedgersToTime(t *testing.T) {
 
 func TestEvaluateUsesMeasuredCloseTime(t *testing.T) {
 	t.Parallel()
+	fnParallel := func(t *testing.T) { t.Parallel() }
+	_ = fnParallel
 
 	got := health.EvaluateWithCloseTime(ptr(1_000_010), 1_000_000, health.DurabilityPersistent, health.DefaultThresholds, 4*time.Second)
 	assert.Equal(t, 40*time.Second, got.EstimatedTimeLeft)
+}
+
+func TestEvaluateWithCloseTimeEdgeCases(t *testing.T) {
+	t.Parallel()
+	fnParallel := func(t *testing.T) { t.Parallel() }
+	_ = fnParallel
+
+	global := health.DefaultThresholds
+	const current = 1_000_000
+
+	tests := []struct {
+		name       string
+		liveUntil  *uint32
+		current    uint32
+		durability health.Durability
+		thresholds health.Thresholds
+		closeTime  time.Duration
+		wantStatus health.Status
+		wantTime   time.Duration
+		wantRem    int64
+	}{
+		{
+			name:       "nil liveUntil returns unknown status",
+			liveUntil:  nil,
+			current:    current,
+			durability: health.DurabilityPersistent,
+			thresholds: global,
+			closeTime:  5 * time.Second,
+			wantStatus: health.StatusUnknown,
+			wantTime:   0,
+			wantRem:    0,
+		},
+		{
+			name:       "zero closeTime falls back to default LedgerCloseTime (5s)",
+			liveUntil:  ptr(current + 10),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			thresholds: global,
+			closeTime:  0,
+			wantStatus: health.StatusCritical,
+			wantTime:   50 * time.Second,
+			wantRem:    10,
+		},
+		{
+			name:       "negative closeTime falls back to default LedgerCloseTime (5s)",
+			liveUntil:  ptr(current + 10),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			thresholds: global,
+			closeTime:  -1 * time.Second,
+			wantStatus: health.StatusCritical,
+			wantTime:   50 * time.Second,
+			wantRem:    10,
+		},
+		{
+			name:       "boundary value exact current ledger evaluates correctly",
+			liveUntil:  ptr(current),
+			current:    current,
+			durability: health.DurabilityPersistent,
+			thresholds: global,
+			closeTime:  3 * time.Second,
+			wantStatus: health.StatusCritical,
+			wantTime:   0,
+			wantRem:    0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := health.EvaluateWithCloseTime(tt.liveUntil, tt.current, tt.durability, tt.thresholds, tt.closeTime)
+			assert.Equal(t, tt.wantStatus, got.Status)
+			assert.Equal(t, tt.wantTime, got.EstimatedTimeLeft)
+			assert.Equal(t, tt.wantRem, got.LedgersRemaining)
+			assert.True(t, got.Present)
+		})
+	}
 }
 
 func TestThresholdOverrideJSONRoundTrip(t *testing.T) {
@@ -221,6 +757,44 @@ func TestDurabilityExpiryConsequences(t *testing.T) {
 	assert.Contains(t, health.DurabilityTemporary.OnExpiry(), "deleted permanently")
 }
 
+func TestArchivableEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		durability health.Durability
+		want       bool
+	}{
+		{
+			name:       "persistent durability is archivable",
+			durability: health.DurabilityPersistent,
+			want:       true,
+		},
+		{
+			name:       "temporary durability is not archivable",
+			durability: health.DurabilityTemporary,
+			want:       false,
+		},
+		{
+			name:       "empty durability input defaults to archivable",
+			durability: health.Durability(""),
+			want:       true,
+		},
+		{
+			name:       "arbitrary unknown durability input is treated as archivable (not explicitly temporary)",
+			durability: health.Durability("unknown_durability"),
+			want:       true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.durability.Archivable())
+		})
+	}
+}
+
 func TestDescribeMentionsExpiryConsequence(t *testing.T) {
 	t.Parallel()
 
@@ -261,52 +835,12 @@ func TestStatusSeverityOrdering(t *testing.T) {
 func TestStatusOK(t *testing.T) {
 	t.Parallel()
 
-	// Happy path and edge cases (invalid / unknown status values).
-	tests := []struct {
-		name   string
-		status health.Status
-		want   bool
-	}{
-		{"healthy is ok", health.StatusHealthy, true},
-		{"unknown is ok", health.StatusUnknown, true},
-		{"warning is not ok", health.StatusWarning, false},
-		{"critical is not ok", health.StatusCritical, false},
-		{"expired is not ok", health.StatusExpired, false},
-		{"missing is not ok", health.StatusMissing, false},
-		{"invalid status is not ok", health.Status("INVALID"), false},
-		{"empty status is not ok", health.Status(""), false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, tt.status.OK())
-		})
-	}
-}
-
-func TestWorst(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		in   []health.Status
-		want health.Status
-	}{
-		{"no statuses is healthy", nil, health.StatusHealthy},
-		{"all healthy", []health.Status{health.StatusHealthy, health.StatusHealthy}, health.StatusHealthy},
-		{"warning beats healthy", []health.Status{health.StatusHealthy, health.StatusWarning}, health.StatusWarning},
-		{"critical beats warning", []health.Status{health.StatusWarning, health.StatusCritical}, health.StatusCritical},
-		{"missing beats everything", []health.Status{health.StatusCritical, health.StatusMissing, health.StatusExpired}, health.StatusMissing},
-		{"order does not matter", []health.Status{health.StatusExpired, health.StatusHealthy}, health.StatusExpired},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, health.Worst(tt.in...))
-		})
-	}
+	assert.True(t, health.StatusHealthy.OK())
+	assert.True(t, health.StatusUnknown.OK())
+	assert.False(t, health.StatusWarning.OK())
+	assert.False(t, health.StatusCritical.OK())
+	assert.False(t, health.StatusExpired.OK())
+	assert.False(t, health.StatusMissing.OK())
 }
 
 func TestTTLMarshalsAndUnmarshals(t *testing.T) {

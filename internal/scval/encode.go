@@ -195,7 +195,10 @@ func encodeString(literal string) (xdr.ScVal, error) {
 }
 
 func encodeBytes(literal string) (xdr.ScVal, error) {
-	s := strings.TrimPrefix(strings.TrimSpace(unquote(literal)), "0x")
+	s := strings.TrimSpace(unquote(literal))
+	if len(s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
+		s = s[2:]
+	}
 	raw, err := hex.DecodeString(s)
 	if err != nil {
 		return xdr.ScVal{}, fmt.Errorf("expected hex-encoded bytes, got %q: %w", literal, err)
