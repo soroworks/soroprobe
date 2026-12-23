@@ -361,6 +361,7 @@ type cachedLedgerClient struct {
 	errors  map[string]error
 }
 
+// GetLedgerEntries returns requested entries from the batch prefetch cache.
 func (c *cachedLedgerClient) GetLedgerEntries(_ context.Context, req protocol.GetLedgerEntriesRequest) (protocol.GetLedgerEntriesResponse, error) {
 	response := protocol.GetLedgerEntriesResponse{}
 	for _, key := range req.Keys {

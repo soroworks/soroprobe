@@ -24,19 +24,23 @@ build: ## Build the soroprobe binary into ./bin
 install: ## Install soroprobe into GOBIN
 	$(GO) install -ldflags "$(LDFLAGS)" ./cmd/soroprobe
 
+## Run the full test suite after making changes and before submitting them.
 .PHONY: test
 test: ## Run the test suite (never touches the network)
 	$(GO) test ./...
 
+## Check for data races when changing concurrent code or validating a release.
 .PHONY: test-race
 test-race: ## Run the test suite with the race detector
 	$(GO) test -race ./...
 
+## Measure test coverage when assessing how thoroughly the suite exercises code.
 .PHONY: cover
 cover: ## Run tests and open a coverage report
 	$(GO) test -coverprofile=coverage.out ./...
 	$(GO) tool cover -func=coverage.out | tail -1
 
+## Format Go source after editing it and before committing changes.
 .PHONY: fmt
 fmt: ## Format all Go source
 	$(GO) fmt ./...
