@@ -64,10 +64,12 @@ tidy: ## Tidy go.mod and go.sum
 .PHONY: check
 check: fmt vet test man ## Format, vet, test, and regenerate man pages
 
+## Re-record test fixtures from the live testnet after a protocol upgrade or when a test needs new network data.
 .PHONY: fixtures
 fixtures: ## Re-record test fixtures from the live testnet
 	$(GO) run ./internal/stellar/stellartest/record $(FIXTURE_FLAGS)
 
+## Generate man pages from the CLI help text after changing the CLI and before a release.
 .PHONY: man
 man: ## Generate man pages from the CLI help text
 	$(GO) run ./cmd/soroprobe/gen-man

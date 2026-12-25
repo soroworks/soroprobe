@@ -125,6 +125,8 @@ type CheckResult struct {
 // Returning errStop ends the pipeline after the step's checks are recorded. Any
 // other error aborts Check.
 type CheckStep interface {
+	// Name returns the step's short, fixed identifier used in check results,
+	// such as "deployed" or "instance_ttl".
 	Name() string
 	Run(ctx context.Context, req CheckRequest, inspect *InspectResult, simulate *SimulateResult) ([]Check, error)
 }
