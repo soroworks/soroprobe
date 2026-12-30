@@ -344,6 +344,67 @@ func TestSimulateEndpointBadRequests(t *testing.T) {
 	}
 }
 
+func TestPostEndpointsRejectTrailingJSONData(t *testing.T) {
+	t.Parallel()
+
+	h := newServer(t, stellartest.NewFake(t))
+	tests := []struct {
+		name   string
+		target string
+		body   string
+	}{
+		{
+			name:   "simulate",
+			target: "/v1/simulate",
+			body:   `{"contract_id":"` + stellartest.SACContract + `","function":"decimals"} {}`,
+		},
+		{
+			name:   "checks",
+			target: "/v1/checks",
+			body:   `{"checks":[]} {}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rec := do(t, h, http.MethodPost, tt.target, tt.body, nil)
+			assert.Equal(t, http.StatusBadRequest, rec.Code, "body was: %s", rec.Body.String())
+		})
+	}
+}
+
+func TestPostEndpointsReturnPayloadTooLarge(t *testing.T) {
+	t.Parallel()
+
+	h := newServer(t, stellartest.NewFake(t))
+	tests := []struct {
+		name   string
+		target string
+		body   string
+	}{
+		{
+			name:   "simulate",
+			target: "/v1/simulate",
+			body: `{"contract_id":"` + stellartest.SACContract + `","function":"decimals"}` +
+				strings.Repeat(" ", 65<<10),
+		},
+		{
+			name:   "checks",
+			target: "/v1/checks",
+			body:   `{"checks":[]}` + strings.Repeat(" ", 65<<10),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rec := do(t, h, http.MethodPost, tt.target, tt.body, nil)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code, "body was: %s", rec.Body.String())
+		})
+	}
+}
+
 // staticABI serves one interface for every contract.
 type staticABI struct{ iface *abi.Interface }
 
@@ -383,6 +444,18 @@ func TestSimulateEndpointUpstreamFailureIsBadGateway(t *testing.T) {
 	rec := do(t, h, http.MethodPost, "/v1/simulate",
 		`{"contract_id":"`+stellartest.SACContract+`","function":"decimals"}`, nil)
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
+}
+
+func TestSimulateEndpointUpstreamTimeoutIsGatewayTimeout(t *testing.T) {
+	t.Parallel()
+
+	fake := stellartest.NewFake(t)
+	fake.SimulateErr = context.DeadlineExceeded
+	h := newServer(t, fake)
+
+	rec := do(t, h, http.MethodPost, "/v1/simulate",
+		`{"contract_id":"`+stellartest.SACContract+`","function":"decimals"}`, nil)
+	assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
 }
 
 func TestInspectEndpoint(t *testing.T) {
@@ -1174,6 +1247,20 @@ func TestEventsRejectsStartLedgerOutsideRetention(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, body["error"], "retention window")
+	assert.Empty(t, fake.EventsRequests)
+}
+
+func TestEventsRejectsLimitAboveRPCMaximum(t *testing.T) {
+	t.Parallel()
+
+	fake := stellartest.NewFake(t)
+	h := newServer(t, fake)
+
+	rec := do(t, h, http.MethodGet,
+		"/v1/events/"+stellartest.SACContract+"?limit=201", "", nil)
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "invalid limit")
 	assert.Empty(t, fake.EventsRequests)
 }
 

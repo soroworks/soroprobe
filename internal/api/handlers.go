@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -164,13 +166,15 @@ func (b simulateBody) validate() error {
 // belong in the CLI, or split across requests.
 const maxAPIBatchChecks = 20
 
+// maxRPCEventsLimit matches the maximum pagination limit accepted by the
+// upstream RPC getEvents endpoint.
+const maxRPCEventsLimit = 200
+
 // handleChecks serves POST /v1/checks: several checks in one request.
 func (s *Server) handleChecks(w http.ResponseWriter, r *http.Request) {
 	var body probe.BatchRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
+	if err := decodeJSONRequest(w, r, &body); err != nil {
+		s.writeError(w, r, requestBodyStatus(err), fmt.Errorf("invalid request body: %w", err))
 		return
 	}
 	if len(body.Checks) > maxAPIBatchChecks {
@@ -193,10 +197,8 @@ func (s *Server) handleChecks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
 	var body simulateBody
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
+	if err := decodeJSONRequest(w, r, &body); err != nil {
+		s.writeError(w, r, requestBodyStatus(err), fmt.Errorf("invalid request body: %w", err))
 		return
 	}
 	if body.ContractID == "" || body.Function == "" {
@@ -227,6 +229,29 @@ func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
 	// A simulation that the contract rejects is a valid, fully-formed answer,
 	// so it is still 200. Callers read the "success" field.
 	writeJSON(w, http.StatusOK, result)
+}
+
+func decodeJSONRequest(w http.ResponseWriter, r *http.Request, dst any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			return errors.New("request body contains more than one JSON value")
+		}
+		return fmt.Errorf("invalid trailing data: %w", err)
+	}
+	return nil
+}
+
+func requestBodyStatus(err error) int {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
 }
 
 func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
@@ -392,7 +417,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
 		limit, err := strconv.ParseUint(limitStr, 10, 32)
-		if err != nil || limit == 0 {
+		if err != nil || limit == 0 || limit > maxRPCEventsLimit {
 			s.writeError(w, r, http.StatusBadRequest, fmt.Errorf("invalid limit %q", limitStr))
 			return
 		}
@@ -433,6 +458,8 @@ func durabilityParam(r *http.Request) (health.Durability, error) {
 func statusForError(err error) int {
 	msg := err.Error()
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout
 	case errors.Is(err, abi.ErrNoSuchFunction),
 		errors.Is(err, probe.ErrInvalidBatch),
 		errors.Is(err, abi.ErrArgumentCount),

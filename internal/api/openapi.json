@@ -503,7 +503,8 @@
             "description": "Maximum number of events to return",
             "schema": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 200
             }
           },
           {
